@@ -1,0 +1,89 @@
+# Independent ClipFoundry app. OpenShorts is kept as a local reference checkout.
+include:
+  - path: product/social-publisher/postiz/docker-compose.yaml
+services:
+  backend:
+    build: ./product
+    ports:
+      - "127.0.0.1:8001:8000"
+    environment:
+      BILLING_ENABLED: "false"
+      WHISPER_DEVICE: cpu
+      WHISPER_COMPUTE: int8
+      MAX_CONCURRENT_JOBS: "1"
+      AUTO_LAYOUT: "0"
+      SCREENCAST_LAYOUT: "0"
+      PRODUCT_MODEL_SETTINGS: /app/output/.product/model.json
+      PRODUCT_POSTIZ_URL: http://postiz:5000
+      PRODUCT_POSTIZ_SETTINGS: /app/output/.product/postiz.json
+      PRODUCT_FRONTEND_URL: http://localhost:5176
+      PRODUCT_TRUSTED_ORIGINS: http://localhost:5176,http://127.0.0.1:5176,http://localhost:8001,http://127.0.0.1:8001
+      OUTPUT_DIR: /app/output
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./product/output:/app/output
+      - ./product/uploads:/app/uploads
+    networks:
+      - default
+      - postiz-network
+  frontend:
+    build:
+      context: ./product/dashboard
+      target: dev
+    ports:
+      - "127.0.0.1:5176:5173"
+    environment:
+      VITE_PROXY_TARGET: http://backend:8000
+      VITE_API_URL: http://localhost:8001
+      VITE_RENDER_TARGET: http://renderer:3100
+    depends_on:
+      - backend
+      - renderer
+
+  # Keep Postiz's own user interface and scheduler intact. The service is
+  # included from its upstream Compose file and remains a separate AGPL app.
+  postiz:
+    ports:
+      - "127.0.0.1:4007:5000"
+    environment:
+      JWT_SECRET: ${POSTIZ_JWT_SECRET:?Set POSTIZ_JWT_SECRET in the workspace .env}
+      DATABASE_URL: postgresql://postiz-user:${POSTIZ_DB_PASSWORD:?Set POSTIZ_DB_PASSWORD in the workspace .env}@postiz-postgres:5432/postiz-db-local
+      POSTIZ_PUBLIC_URL: http://localhost:4007
+      MAIN_URL: http://localhost:4007
+      FRONTEND_URL: http://localhost:4007
+      NEXT_PUBLIC_BACKEND_URL: http://localhost:4007/api
+      BACKEND_INTERNAL_URL: http://localhost:3000
+      TEMPORAL_ADDRESS: temporal:7233
+      STORAGE_PROVIDER: local
+      UPLOAD_DIRECTORY: /uploads
+      NEXT_PUBLIC_UPLOAD_DIRECTORY: /uploads
+      DISABLE_REGISTRATION: ${POSTIZ_DISABLE_REGISTRATION:-false}
+  postiz-postgres:
+    environment:
+      POSTGRES_PASSWORD: ${POSTIZ_DB_PASSWORD:?Set POSTIZ_DB_PASSWORD in the workspace .env}
+  spotlight:
+    profiles: ["diagnostics"]
+  temporal-admin-tools:
+    profiles: ["diagnostics"]
+  temporal-ui:
+    profiles: ["diagnostics"]
+    ports:
+      - "127.0.0.1:8080:8080"
+  temporal:
+    ports:
+      - "127.0.0.1:7233:7233"
+  renderer:
+    build:
+      context: ./product
+      dockerfile: render-service/Dockerfile
+    environment:
+      REMOTION_BUNDLE_PATH: /app/remotion
+      OUTPUT_DIR: /output
+      PORT: "3100"
+    volumes:
+      - ./product/output:/output
+    expose:
+      - "3100"
+    depends_on:
+      - backend

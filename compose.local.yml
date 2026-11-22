@@ -1,0 +1,38 @@
+# Internal evaluation only: the upstream checkout includes restricted cloud/ code.
+# Do not distribute this image as the commercial product.
+services:
+  backend:
+    build: ./openshorts
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      BILLING_ENABLED: "false"
+      LLM_PROVIDER: openai
+      LLM_BASE_URL: ${LOCAL_LLM_BASE_URL:-http://host.docker.internal:11434/v1}
+      LLM_MODEL: ${LOCAL_LLM_MODEL:-gemma3:4b}
+      LLM_API_KEY: ${LOCAL_LLM_API_KEY:-ollama}
+      LLM_SCORE_BATCH: "3"
+      LLM_TIMEOUT: "600"
+      GEMINI_API_KEY: ""
+      UPLOAD_POST_API_KEY: ""
+      WHISPER_DEVICE: cpu
+      WHISPER_COMPUTE: int8
+      MAX_CONCURRENT_JOBS: "1"
+      AUTO_LAYOUT: "0"
+      SCREENCAST_LAYOUT: "0"
+    volumes:
+      - clips:/app/output
+      - uploads:/app/uploads
+      - models:/app/.cache/huggingface
+  frontend:
+    build:
+      context: ./openshorts/dashboard
+      target: dev
+    ports:
+      - "127.0.0.1:5175:5173"
+    depends_on:
+      - backend
+volumes:
+  clips:
+  uploads:
+  models:

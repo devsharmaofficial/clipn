@@ -1,0 +1,55 @@
+# Credentials and local configuration. Keep templates only.
+.env
+.env.*
+!.env.example
+!.env.*.example
+!.env.social.example
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.*.example
+
+# Large local model/runtime state and generated media.
+.local/
+artifacts/
+test-media/
+.taste-skill/
+**/.hallmark/
+**/output/
+**/uploads/
+**/downloads/
+**/videos/
+**/.cache/
+**/.config/
+**/node_modules/
+**/dist/
+**/dist-ssr/
+**/target/
+**/*.egg-info/
+*.mp4
+*.webm
+*.mov
+*.mkv
+*.sqlite
+*.sqlite3
+*.db
+*.pt
+*.safetensors
+*.log
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+ENV/
+
+# Local editor and operating-system files.
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# This upstream demo animation is 62 MB and is not used by either app.
+/openshorts/churchil_queen_vertical.gif
+/openshorts/cloud/

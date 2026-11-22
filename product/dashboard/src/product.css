@@ -1,0 +1,18 @@
+:root {
+  --color-accent: oklch(72% 0.14 235);
+  --color-accent-ink: oklch(12% 0.02 240);
+  --color-accent-2: oklch(76% 0.12 195);
+  --color-glow: oklch(72% 0.14 235 / 0.12);
+  --color-paper-emit: oklch(72% 0.14 235 / 0.04);
+  --color-focus: oklch(72% 0.14 235);
+  --font-display: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --radius-card: 14px;
+  --radius-input: 10px;
+}
+
+body { background: #090d12; }
+.card { box-shadow: none; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
