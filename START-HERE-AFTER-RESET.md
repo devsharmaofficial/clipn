@@ -23,6 +23,17 @@ not.
    included in Git. Copy only the media you want to retain to an external
    drive.
 
+If the GitHub push is not complete before the reset, copy
+`ClipFoundry-pre-reset.bundle` to an external drive. It contains the committed
+source and history. On the new Mac, restore it with:
+
+```sh
+git clone /path/to/ClipFoundry-pre-reset.bundle clippingtool
+```
+
+The bundle is an offline fallback and is ignored by Git; do not add it to
+GitHub. Remove it after a confirmed GitHub push to save space.
+
 ## On the reset Mac
 
 1. Install Git, Docker Desktop, and (if you want free local inference) Ollama.
