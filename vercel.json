@@ -1,0 +1,6 @@
+{
+  "installCommand": "npm --prefix product/dashboard ci --no-audit --no-fund",
+  "buildCommand": "npm --prefix product/dashboard run build",
+  "outputDirectory": "product/dashboard/dist",
+  "framework": "vite"
+}
