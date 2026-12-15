@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Upload, Sparkles, Youtube, Instagram, Share2, ChevronDown, Check, Activity, LayoutDashboard, Settings, Plus, History, X, Terminal, Shield, LayoutGrid, Image, Globe, RotateCcw, Calendar, AlertTriangle, KeyRound, Bot, Users, Smartphone, ExternalLink, Copy, CheckCircle2, Mail, Loader2, Download, Menu, Lock, Rocket } from 'lucide-react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import Landing from './CompanyLanding';
+import { Upload, Sparkles, Youtube, Instagram, Share2, ChevronDown, Check, Activity, LayoutDashboard, Settings, Plus, History, X, Terminal, Shield, LayoutGrid, Image, Globe, RotateCcw, Calendar, AlertTriangle, KeyRound, Bot, Users, Smartphone, ExternalLink, Copy, CheckCircle2, Mail, Loader2, Download, Menu, Lock, Rocket, FolderOpen } from 'lucide-react';
 import KeyInput from './components/KeyInput';
 import MediaInput from './components/MediaInput';
 import McpConnectCard from './components/McpConnectCard';
@@ -32,6 +33,8 @@ import SocialSettings from './components/SocialSettings';
 import ProductSchedule from './components/ProductSchedule';
 import LocalAutopilot from './components/LocalAutopilot';
 import SocialAnalyticsCard from './components/SocialAnalyticsCard';
+import DodoBilling from './components/DodoBilling';
+import DodoSettingsCard from './components/DodoSettingsCard';
 import ProfileMenu from './components/ProfileMenu';
 import Modal from './components/ui/Modal';
 import { useAuth } from './contexts/AuthContext';
@@ -290,7 +293,44 @@ const pollJob = async (jobId) => {
   return res.json();
 };
 
+const readDodoReturnParams = () => {
+  try {
+    const searchParams = new URLSearchParams(window.location.search || '');
+    const hashQuery = (window.location.hash || '').split('?')[1] || '';
+    const hashParams = new URLSearchParams(hashQuery);
+    const hasReturn = searchParams.has('dodo_return') || searchParams.has('payment_id')
+      || searchParams.has('subscription_id') || hashParams.has('dodo_return')
+      || hashParams.has('payment_id') || hashParams.has('subscription_id');
+    if (!hasReturn) return null;
+    const pendingSessionId = sessionStorage.getItem('clipn_dodo_pending_session')
+      || localStorage.getItem('clipn_dodo_pending_session') || '';
+    return {
+      sessionId: searchParams.get('session_id') || hashParams.get('session_id') || pendingSessionId || null,
+      paymentId: searchParams.get('payment_id') || hashParams.get('payment_id') || null,
+      subscriptionId: searchParams.get('subscription_id') || hashParams.get('subscription_id') || null,
+      returnStatus: searchParams.get('status') || hashParams.get('status') || null,
+    };
+  } catch (_) {
+    return null;
+  }
+};
+
 function App() {
+  const [dodoReturn, setDodoReturn] = useState(() => readDodoReturnParams());
+  const [dodoStatus, setDodoStatus] = useState(null);
+  const [showLanding, setShowLanding] = useState(() => {
+    if (readDodoReturnParams()) return false;
+    const hash = window.location.hash || '';
+    return !hash.startsWith('#app') && !hash.startsWith('#/');
+  });
+  useEffect(() => {
+    const syncPage = () => {
+      const hash = window.location.hash || '';
+      setShowLanding(!hash.startsWith('#app') && !hash.startsWith('#/'));
+    };
+    window.addEventListener('hashchange', syncPage);
+    return () => window.removeEventListener('hashchange', syncPage);
+  }, []);
   // Cloud auth/billing session (inert when billing is disabled).
   const { billingEnabled, isManaged, isSignedIn, me, plan, refreshMe, jobRetentionSeconds, productModelReady, loading: authLoading } = useAuth();
   const [showLogin, setShowLogin] = useState(false);
@@ -373,26 +413,15 @@ function App() {
   const [jobId, setJobId] = useState(null);
   const [status, setStatus] = useState('idle'); // idle, processing, complete, error
   const [results, setResults] = useState(null);
-  // Best clips first. The backend hands them back in transcript order, which
-  // buries the strongest one wherever it happens to fall in the video — and
-  // the first card is the one people actually watch and publish.
-  //
-  // The ORIGINAL array position travels with each clip and is what gets passed
-  // down as `index`: it is the clip's identity everywhere else (clip_index on
-  // /api/subtitle, /api/edit and publishing, the clip-N.mp4 download name, the
-  // saved per-clip project state). Sorting the array itself would silently
-  // repoint all of that at the wrong clip.
+  // Keep the backend's original order. The array position is the clip's
+  // identity everywhere else (clip_index on /api/subtitle, /api/edit and
+  // publishing, the clip-N.mp4 download name, and saved per-clip state).
+  // Reordering by score makes users see Clip 2 in Clip 1's position and can
+  // make titles, previews, and actions appear mismatched.
   const rankedClips = useMemo(() => {
     const clips = results?.clips;
     if (!Array.isArray(clips)) return [];
-    return clips
-      .map((clip, index) => ({ clip, index }))
-      .sort((a, b) => {
-        const sa = Number.isFinite(a.clip?.predicted_score) ? a.clip.predicted_score : -1;
-        const sb = Number.isFinite(b.clip?.predicted_score) ? b.clip.predicted_score : -1;
-        // Ties (and clips with no score at all) keep transcript order.
-        return sb - sa || a.index - b.index;
-      });
+    return clips.map((clip, index) => ({ clip, index }));
   }, [results]);
   // Bulk subtitles: apply one style to every clip of the job (triggered from
   // within a clip's subtitle modal via "apply to all").
@@ -413,7 +442,30 @@ function App() {
     try { return window.innerWidth >= 768; } catch { return true; }
   });
   const [processingMedia, setProcessingMedia] = useState(null);
-  const [activeTab, setActiveTab] = useState('dashboard'); // dashboard, settings
+  const [sourceInfo, setSourceInfo] = useState(null);
+  const [activeTab, setActiveTab] = useState(() => (readDodoReturnParams() ? 'billing' : 'dashboard')); // dashboard, billing, settings
+  const refreshDodoStatus = useCallback(async () => {
+    try {
+      const res = await fetch(getApiUrl('/api/product/payments/dodo/status'));
+      if (res.ok) setDodoStatus(await res.json());
+    } catch (_) { /* optional local status */ }
+  }, []);
+  useEffect(() => {
+    refreshDodoStatus();
+  }, [refreshDodoStatus]);
+  const clearDodoReturn = useCallback(() => setDodoReturn(null), []);
+  useEffect(() => {
+    if (!dodoReturn) return;
+    try {
+      sessionStorage.removeItem('clipn_dodo_pending_session');
+      localStorage.removeItem('clipn_dodo_pending_session');
+      const sp = new URLSearchParams(window.location.search || '');
+      ['dodo_return', 'payment_id', 'subscription_id', 'session_id', 'status', 'email', 'license_key']
+        .forEach((k) => sp.delete(k));
+      const qs = sp.toString();
+      window.history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}#app`);
+    } catch (_) { /* ignore */ }
+  }, [dodoReturn]);
   // Mobile only: the full nav lives in a drawer behind the header's menu button.
   const [navOpen, setNavOpen] = useState(false);
   // Reopened-project state (paid mode): per-clip {index, server_file, active_layers}
@@ -464,18 +516,24 @@ function App() {
     const s = clipStateSync.current;
     if (s.timer) { clearTimeout(s.timer); s.timer = null; }
     const entries = Object.entries(s.pending);
-    if (!s.jobId || entries.length === 0) return;
+    if (!s.jobId || entries.length === 0) return Promise.resolve();
     const clips = entries.map(([i, v]) => ({
       index: Number(i),
       active_layers: v.activeLayers,
       server_file: v.serverVideoFile,
     }));
     s.pending = {};
-    apiFetch(`/api/projects/${s.jobId}/state`, {
+    return apiFetch(`/api/projects/${s.jobId}/state`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ clips }),
-    }).catch(() => {});
+    }).then((response) => {
+      if (!response.ok) s.pending = { ...Object.fromEntries(entries), ...s.pending };
+      return response;
+    }).catch(() => {
+      s.pending = { ...Object.fromEntries(entries), ...s.pending };
+      return { ok: false };
+    });
   };
 
   // One /api/history read, reduced to this job's clips.
@@ -677,6 +735,7 @@ function App() {
     const data = await apiJson(`/api/projects/${projectJobId}/restore`, { method: 'POST' });
     flushClipState();
     setProjectState(data.project_state || null);
+    setSourceInfo(data.source || null);
     setNoSource(true);
     setJobId(data.job_id);
     setResults(data.result || null);
@@ -788,6 +847,7 @@ function App() {
         else if (!session.noSource) setProcessingMedia({ type: 'server', payload: `/api/source/${session.jobId}` });
         if (session.noSource) setNoSource(true);
         if (session.projectState) setProjectState(session.projectState);
+        if (session.sourceInfo) setSourceInfo(session.sourceInfo);
         if (session.activeTab) setActiveTab(session.activeTab);
         // If was processing, resume polling; if complete/error, just show results
         setStatus(session.status === 'processing' ? 'processing' : session.status);
@@ -800,6 +860,24 @@ function App() {
   }, []);
 
   // Session Recovery: Save state changes
+  useEffect(() => {
+    if (!jobId || sourceInfo) return;
+    let active = true;
+    apiJson(`/api/projects/${jobId}/info`).then((data) => {
+      if (active && data.source) setSourceInfo(data.source);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [jobId, sourceInfo]);
+
+  useEffect(() => {
+    if (status !== 'complete' || !jobId) return;
+    let active = true;
+    pollJob(jobId).then((data) => {
+      if (active && data.result) setResults(data.result);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [status, jobId]);
+
   useEffect(() => {
     if (status === 'idle') {
       localStorage.removeItem(SESSION_KEY);
@@ -820,6 +898,7 @@ function App() {
         activeTab,
         noSource,
         projectState,
+        sourceInfo,
         timestamp: Date.now()
       };
       localStorage.setItem(SESSION_KEY, JSON.stringify(sessionData));
@@ -827,7 +906,7 @@ function App() {
       // localStorage full or serialization error - ignore
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobId, status, results, activeTab, noSource, projectState]);
+  }, [jobId, status, results, activeTab, noSource, projectState, sourceInfo]);
 
   useEffect(() => {
     // Encrypt Gemini Key too for consistency if desired, but user asked specifically about Social integration not saving well.
@@ -1090,7 +1169,7 @@ function App() {
   // dropped so a reload does not keep forcing the tab.
   const [autopilotConnected, setAutopilotConnected] = useState(null); // connect outcome, see lib/connectReturn.js
   useEffect(() => {
-    const DEEP_LINK_TABS = ['autopilot', 'history', 'settings', 'thumbnails', 'dashboard', 'saasshorts'];
+    const DEEP_LINK_TABS = ['autopilot', 'history', 'settings', 'thumbnails', 'dashboard', 'saasshorts', 'schedule', 'billing'];
     const apply = () => {
       const hash = window.location.hash || '';
       if (!hash.startsWith('#app?')) return;
@@ -1245,6 +1324,7 @@ function App() {
   };
 
   const handleProcess = async (data, forceLowQuality = false) => {
+    setDraftSavedNotice(false);
     // Hosted: must be signed in AND on an active plan/trial. Self-host: BYOK keys.
     if (billingEnabled) {
       // The billing gate below is unchanged: signed in, then entitled, then the
@@ -1268,6 +1348,11 @@ function App() {
     // Studio handovers have no local media object; the preview switches to the
     // backend-served source once the job id is known.
     setProcessingMedia(data.type === 'thumbnail_session' ? null : data);
+    setSourceInfo(data.type === 'url'
+      ? { kind: 'link', label: data.payload }
+      : data.type === 'file'
+        ? { kind: 'file', label: data.payload?.name || 'Uploaded video' }
+        : { kind: 'file', label: 'Video from YouTube Studio' });
     setQualityGate(null);
     setProjectState(null);
     setNoSource(false);
@@ -1298,6 +1383,7 @@ function App() {
         // The stretch picked under the cost line (seconds); absent = whole video.
         source_start: data.sourceStart ?? null,
         source_end: data.sourceEnd ?? null,
+        transcript_text: data.transcriptText || null,
       };
 
       if (data.type === 'url') {
@@ -1307,7 +1393,9 @@ function App() {
           acknowledged: !!data.acknowledged,
           output_format: data.outputFormat || 'auto',
           force_low_quality: forceLowQuality,
+          source_quality: data.sourceQuality || 'max',
           ...Object.fromEntries(Object.entries(advanced).filter(([, v]) => v != null)),
+          ...(data.transcriptText ? { transcript_text: data.transcriptText } : {}),
         });
       } else if (data.type === 'thumbnail_session') {
         // Handover from Thumbnail Studio (issue #68): the video and transcript
@@ -1327,6 +1415,7 @@ function App() {
         for (const [k, v] of Object.entries(advanced)) {
           if (v != null) formData.append(k, v);
         }
+        if (data.transcriptText) formData.append('transcript_text', data.transcriptText);
         body = formData;
       }
 
@@ -1334,6 +1423,19 @@ function App() {
 
       if (!res.ok) throw new Error(await res.text());
       const resData = await res.json();
+      if (pendingStopRef.current && !resData.job_id) {
+        pendingStopRef.current = false;
+        setIsStoppingJob(false);
+        handleResetRef.current?.();
+        return;
+      }
+      if (pendingStopRef.current && resData.job_id) {
+        await apiFetch(`/api/jobs/${resData.job_id}/cancel`, { method: 'POST' });
+        pendingStopRef.current = false;
+        handleResetRef.current?.();
+        setIsStoppingJob(false);
+        return;
+      }
 
       // Quality gate: the source is below the min resolution — ask before burning
       // 20 min on it. On confirm we resend with force_low_quality.
@@ -1359,6 +1461,12 @@ function App() {
       refreshMe();
 
     } catch (e) {
+      if (pendingStopRef.current) {
+        pendingStopRef.current = false;
+        setIsStoppingJob(false);
+        handleResetRef.current?.();
+        return;
+      }
       if (e instanceof QuotaError && e.code === 'free_queue_full') {
         // The free queue is full: nothing was reserved or spent. Same plan
         // wall, its own copy and source so the funnel is measured apart.
@@ -1433,6 +1541,7 @@ function App() {
     setLogs([]);
     setLogTimes([]);
     setProcessingMedia(null);
+    setSourceInfo(null);
     setProjectState(null);
     setNoSource(false);
     setPartialJob(null);
@@ -1440,6 +1549,52 @@ function App() {
     setQueueInfo(null);
     setJobError('');
     localStorage.removeItem(SESSION_KEY);
+  };
+  const [isSavingDraft, setIsSavingDraft] = useState(false);
+  const [draftError, setDraftError] = useState('');
+  const [draftSavedNotice, setDraftSavedNotice] = useState(false);
+  const handleSaveDraftAndClose = async () => {
+    if (!jobId || status !== 'complete' || isSavingDraft) return;
+    setIsSavingDraft(true);
+    setDraftError('');
+    try {
+      const saved = await flushClipState();
+      if (saved && !saved.ok) throw new Error('Could not save the latest clip edits.');
+      const response = await apiFetch(`/api/projects/${jobId}/draft`, { method: 'PUT' });
+      if (!response.ok && response.status !== 404) throw new Error('Could not save the draft.');
+      if (response.status === 404) {
+        const drafts = JSON.parse(localStorage.getItem('clipn_draft_jobs') || '{}');
+        drafts[jobId] = true;
+        localStorage.setItem('clipn_draft_jobs', JSON.stringify(drafts));
+      }
+      handleReset();
+      setDraftSavedNotice(true);
+    } catch (error) {
+      setDraftError(error.message || 'Could not save the draft.');
+    } finally {
+      setIsSavingDraft(false);
+    }
+  };
+  const [isStoppingJob, setIsStoppingJob] = useState(false);
+  const pendingStopRef = useRef(false);
+  const handleStopJob = async () => {
+    if (isStoppingJob) return;
+    setIsStoppingJob(true);
+    try {
+      if (!jobId) {
+        pendingStopRef.current = true;
+        return;
+      }
+      if (jobId) {
+        const response = await apiFetch(`/api/jobs/${jobId}/cancel`, { method: 'POST' });
+        if (!response.ok && response.status !== 404) throw new Error(await response.text());
+      }
+      handleReset();
+    } catch (error) {
+      setJobError(`Could not stop this job: ${readableError(error.message)}`);
+    } finally {
+      if (!pendingStopRef.current) setIsStoppingJob(false);
+    }
   };
   useEffect(() => {
     handleResetRef.current = handleReset;
@@ -1452,7 +1607,7 @@ function App() {
   // wraps to two lines in a 5-up bar on a 360px phone.
   const navItems = [
     { id: 'dashboard', ord: '01', icon: LayoutDashboard, label: 'Clip Generator', short: 'clips', primary: true },
-    { id: 'schedule', ord: '02', icon: Calendar, label: 'Schedule', short: 'schedule' },
+    { id: 'schedule', ord: '02', icon: Calendar, label: 'Clipn Posts', short: 'posts' },
     // Local builds use a YouTube RSS monitor; managed builds use the account flow.
     { id: 'autopilot', ord: '03', icon: Rocket, label: 'Autopilot', short: 'autopilot', isNew: true },
     { id: 'saasshorts', ord: '04', icon: Sparkles, label: 'AI Shorts', short: 'ai shorts', byok: true, primary: true },
@@ -1460,7 +1615,8 @@ function App() {
     { id: 'ugc-gallery', ord: '06', icon: LayoutGrid, label: 'UGC Gallery', short: 'gallery', primary: true },
     { id: 'thumbnails', ord: '07', icon: Image, label: 'YouTube Studio', short: 'studio', primary: true },
     ...(!billingEnabled || isSignedIn ? [{ id: 'history', ord: '08', icon: History, label: 'Library', short: 'library' }] : []),
-    { id: 'settings', ord: '09', icon: Settings, label: 'Settings', short: 'settings' },
+    ...(!billingEnabled ? [{ id: 'billing', ord: '09', icon: Sparkles, label: 'Ultra Plan', short: 'ultra' }] : []),
+    { id: 'settings', ord: !billingEnabled ? '10' : '09', icon: Settings, label: 'Settings', short: 'settings' },
   ];
   const activeNav = navItems.find((n) => n.id === activeTab);
 
@@ -1484,13 +1640,13 @@ function App() {
   const NavFooterLinks = ({ collapsed = false }) => (
     <>
       <a
-        href="https://github.com/mutonby/openshorts"
+        href="https://github.com/clipn/clipn"
         target="_blank"
         rel="noopener noreferrer"
         className="flex items-center gap-2 px-3 py-2 text-xs lowercase text-muted hover:text-ink2 transition-colors"
       >
         <svg height="14" viewBox="0 0 16 16" version="1.1" width="14" aria-hidden="true" fill="currentColor" className="shrink-0"><path fillRule="evenodd" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"></path></svg>
-        <span className={collapsed ? 'hidden lg:block truncate' : 'truncate'}>OpenShorts upstream (MIT)</span>
+        <span className={collapsed ? 'hidden lg:block truncate' : 'truncate'}>Clipn source</span>
       </a>
       {billingEnabled && (
         <a
@@ -1508,11 +1664,11 @@ function App() {
   // entirely — an unlabelled 80px rail ate a fifth of a phone screen.
   const Sidebar = () => (
     <div className="hidden md:flex w-20 lg:w-64 bg-paper2 border-r border-rule flex-col h-full shrink-0 transition-all duration-300">
-      <a href="#app" onClick={() => goToTab('dashboard')} className="p-6 flex items-center gap-3" title="ClipFoundry home">
+      <a href="#app" onClick={() => goToTab('dashboard')} className="p-6 flex items-center gap-3" title="Clipn home">
         <div className="w-8 h-8 bg-paper3 rounded-input flex items-center justify-center shrink-0 overflow-hidden border border-rule">
-          <span aria-hidden="true" className="text-[10px] font-bold tracking-tight text-brass">CF</span>
+          <img src="/logo-clipn.png" alt="Clipn" className="w-full h-full object-cover" />
         </div>
-        <span className="font-display lowercase text-lg text-ink hidden lg:block">ClipFoundry</span>
+        <span className="font-display lowercase text-lg text-ink hidden lg:block">Clipn</span>
       </a>
 
       <nav className="flex-1 px-4 py-4 space-y-1">
@@ -1565,10 +1721,8 @@ function App() {
       <div className="relative w-[17rem] max-w-[82vw] h-full bg-paper2 border-r border-rule flex flex-col animate-slide-in-left">
         <div className="flex items-center justify-between px-5 h-14 border-b border-rule shrink-0">
           <a href="#app" className="flex items-center gap-2.5" onClick={() => goToTab('dashboard')}>
-            <div className="w-7 h-7 bg-paper3 rounded-input overflow-hidden border border-rule shrink-0">
-              <span aria-hidden="true" className="text-[10px] font-bold tracking-tight text-brass">CF</span>
-            </div>
-            <span className="font-display lowercase text-lg text-ink">ClipFoundry</span>
+            <img src="/logo-clipn.png" alt="" className="w-7 h-7 rounded-input object-cover border border-rule shrink-0" />
+            <span className="font-display lowercase text-lg text-ink">Clipn</span>
           </a>
           <button
             onClick={() => setNavOpen(false)}
@@ -1654,11 +1808,15 @@ function App() {
     );
   };
 
+  if (showLanding) {
+    return <Landing onLaunchApp={() => { window.location.hash = '#app'; }} />;
+  }
+
   return (
     /* h-dvh where supported: on mobile Safari/Chrome `100vh` is the tallest the
        viewport ever gets, so a h-screen shell hides its own bottom bar behind
        the browser chrome until the user scrolls. */
-    <div className="flex h-screen supports-[height:100dvh]:h-[100dvh] bg-paper overflow-hidden">
+    <div className="clipn-moonis flex h-screen supports-[height:100dvh]:h-[100dvh] bg-paper overflow-hidden">
       <Sidebar />
       {navOpen && <MobileNavDrawer />}
 
@@ -1676,16 +1834,17 @@ function App() {
               <Menu size={20} />
             </button>
             <span data-tutorial="nav-clips" className="md:hidden font-display lowercase text-base text-ink truncate">
-              {activeNav?.label || 'ClipFoundry'}
+              {activeNav?.label || 'Clipn'}
             </span>
-            {status !== 'idle' && (
+            {(status === 'complete' || status === 'error') && (
               <button
-                onClick={handleReset}
+                onClick={status === 'complete' ? handleSaveDraftAndClose : handleReset}
+                disabled={isSavingDraft}
                 className="btn-quiet px-3 py-1.5 text-xs shrink-0"
-                aria-label="New Project"
+                aria-label={status === 'complete' ? 'Save draft and close project' : 'New Project'}
               >
-                <Plus size={14} />
-                <span className="hidden sm:inline">New Project</span>
+                {isSavingDraft ? <Loader2 size={14} className="animate-spin" /> : status === 'complete' ? <FolderOpen size={14} /> : <Plus size={14} />}
+                <span className="hidden sm:inline">{isSavingDraft ? 'Saving…' : status === 'complete' ? 'Save draft & close' : 'New Project'}</span>
               </button>
             )}
           </div>
@@ -1722,6 +1881,18 @@ function App() {
               </button>
             )}
             {billingEnabled && isSignedIn && <ProfileMenu onUpgrade={isManaged ? openUpsell : null} />}
+            {!billingEnabled && (
+              <button
+                onClick={() => goToTab('billing')}
+                className={dodoStatus?.has_active_subscription ? 'badge-ok hover:brightness-110 transition-all' : 'btn-primary px-3 py-1.5 text-xs shrink-0'}
+                title="Clipn Ultra (Dodo Test Mode)"
+              >
+                <Sparkles size={12} />
+                <span className="hidden sm:inline">
+                  {dodoStatus?.has_active_subscription ? 'Ultra active' : 'Get Ultra · $19/mo'}
+                </span>
+              </button>
+            )}
 
             {/* Hidden below sm: the standing banner underneath already says the
                 same thing, and two warnings in a 360px header is just noise. */}
@@ -1876,6 +2047,7 @@ function App() {
 
               <SocialSettings />
               <div className="mt-6"><SocialAnalyticsCard /></div>
+              <DodoSettingsCard onSaved={refreshDodoStatus} onOpenBilling={() => goToTab('billing')} />
 
                 </>
               )}
@@ -2154,6 +2326,14 @@ function App() {
           )}
 
           {activeTab === 'schedule' && <ProductSchedule jobId={jobId} clips={results?.clips || []} />}
+          {activeTab === 'billing' && (
+            <DodoBilling
+              initialReturn={dodoReturn}
+              onClearReturn={clearDodoReturn}
+              onStatusChange={setDodoStatus}
+              onOpenSettings={() => goToTab('settings')}
+            />
+          )}
 
           {/* View: History */}
           {activeTab === 'history' && (
@@ -2210,8 +2390,11 @@ function App() {
                     Make Clips from a Long Video
                   </h1>
                   <p className="text-muted text-[15px] sm:text-lg leading-snug sm:leading-normal max-w-sm sm:max-w-none mx-auto">
-                    Upload a video or paste a link. ClipFoundry finds moments and turns them into short-form clips.
+                    Upload a video or paste a link. Clipn finds moments and turns them into short-form clips.
                   </p>
+                  {draftSavedNotice && <div role="status" className="rounded-input border border-brass/40 bg-brass/5 px-4 py-3 text-sm text-ink2">
+                    Draft saved. <button type="button" onClick={() => goToTab('history')} className="text-brass underline underline-offset-2">Open it in Library</button>
+                  </div>}
                   {/* The same pipeline is an MCP server: point people at the
                       one place that explains how to drive it from an agent. */}
                   {!tutorialLock && (
@@ -2251,12 +2434,15 @@ function App() {
                     <Activity className={`text-brass ${status === 'processing' ? 'animate-pulse' : ''}`} size={18} />
                     Live Analysis
                   </h2>
+                  <div className="flex items-center gap-2">
+                  {status === 'processing' && <button type="button" onClick={handleStopJob} disabled={isStoppingJob} className="rounded-card border border-rule px-3 py-1 text-xs text-ink hover:border-danger disabled:opacity-50">{isStoppingJob ? 'Stopping…' : 'Stop job'}</button>}
                   <span className={status === 'processing' ? 'badge-brass' :
                     status === 'complete' ? 'badge-ok' :
                       'badge-danger'
                     }>
                     {status.toUpperCase()}
                   </span>
+                  </div>
                 </div>
 
                 {/* Trimmed run: say it while it renders, not only once the
@@ -2392,7 +2578,7 @@ function App() {
                     <span className="mr-auto">Generated Shorts</span>
                     {clipsMaking ? (
                       <span className="readout bg-paper3 px-2.5 py-1 rounded-full text-brass">
-                        {progress.ready}/{progress.total} Clips
+                        {progress.ready}/{progress.total} ready{progress.current > progress.ready ? ` · processing ${progress.current}` : ''}
                       </span>
                     ) : results?.clips?.length > 0 && (
                       <span className="readout bg-paper3 px-2.5 py-1 rounded-full">
@@ -2409,6 +2595,15 @@ function App() {
                       </span>
                     )}
                   </h2>
+                  {sourceInfo?.label && (
+                    <div className="rounded-input border border-rule bg-paper2 px-3 py-2 text-xs flex items-start gap-2 min-w-0">
+                      <span className="readout shrink-0">Source video</span>
+                      {sourceInfo.kind === 'link' && /^https?:\/\//i.test(sourceInfo.label)
+                        ? <a href={sourceInfo.label} target="_blank" rel="noopener noreferrer" className="text-ink2 truncate underline underline-offset-2" title={sourceInfo.label}>{sourceInfo.label}</a>
+                        : <span className="text-ink2 truncate" title={sourceInfo.label}>{sourceInfo.label}</span>}
+                    </div>
+                  )}
+                  {draftError && <p role="alert" className="text-xs text-danger">{draftError}</p>}
                   {clipsMaking && (
                     <div
                       className="h-1 rounded-full bg-paper3 overflow-hidden"
@@ -2582,33 +2777,45 @@ function App() {
                 <div className="flex-1 overflow-y-auto custom-scrollbar p-1">
                   {results && results.clips && results.clips.length > 0 ? (
                     <div className={`grid gap-4 pb-10 ${status === 'complete' ? 'grid-cols-[repeat(auto-fill,minmax(min(100%,600px),1fr))]' : 'grid-cols-1'}`}>
-                      {rankedClips.map(({ clip, index: i }) => (
-                        <ResultCard
-                          key={`${jobId}-${i}-${clip.video_url || ''}`}
-                          clip={clip}
-                          index={i}
-                          jobId={jobId}
-                          onEditClip={(index) => setEditingClip(index)}
-                          onReframeClip={(index) => setReframingClip(index)}
-                          onModeChanged={status === 'processing' ? null : handleClipRerendered}
-                          onUpgrade={isManaged ? openUpsell : null}
-                          initialState={projectState?.clips?.find((c) => c.index === i) || null}
-                          onStateChange={handleClipStateChange}
-                          durable={durableClips[i]}
-                          uploadPostKey={uploadPostKey}
-                          uploadUserId={uploadUserId}
-                          geminiApiKey={apiKey}
-                          elevenLabsKey={elevenLabsKey}
-                          isManaged={isManaged}
-                          connectedPlatforms={(userProfiles.find((p) => p.username === uploadUserId) || userProfiles[0])?.connected ?? null}
-                          onConnectSocials={isManaged ? handleConnectSocials : null}
-                          onPlay={(time) => handleClipPlay(time)}
-                          onPause={handleClipPause}
-                          onBulkSubtitle={handleBulkSubtitles}
-                          clipCount={results.clips.length}
-                          bulkProgress={bulkSub}
-                        />
-                      ))}
+                      {Array.from({ length: Math.max(results.clips.length, clipsMaking ? progress.total : 0) }, (_, i) => {
+                        const clip = results.clips[i];
+                        if (!clip) {
+                          return (
+                            <div key={`${jobId}-pending-${i}`} className="min-h-[220px] rounded-card border border-rule bg-paper3 flex flex-col items-center justify-center text-center px-6">
+                              <Loader2 size={24} className="animate-spin text-brass mb-3" />
+                              <p className="text-sm text-ink lowercase">clip {i + 1} is processing</p>
+                              <p className="text-xs text-muted mt-1">It will appear here when rendering finishes.</p>
+                            </div>
+                          );
+                        }
+                        return (
+                          <ResultCard
+                            key={`${jobId}-${i}-${clip.video_url || ''}`}
+                            clip={clip}
+                            index={i}
+                            jobId={jobId}
+                            onEditClip={(index) => setEditingClip(index)}
+                            onReframeClip={(index) => setReframingClip(index)}
+                            onModeChanged={status === 'processing' ? null : handleClipRerendered}
+                            onUpgrade={isManaged ? openUpsell : null}
+                            initialState={projectState?.clips?.find((c) => c.index === i) || null}
+                            onStateChange={handleClipStateChange}
+                            durable={durableClips[i]}
+                            uploadPostKey={uploadPostKey}
+                            uploadUserId={uploadUserId}
+                            geminiApiKey={apiKey}
+                            elevenLabsKey={elevenLabsKey}
+                            isManaged={isManaged}
+                            connectedPlatforms={(userProfiles.find((p) => p.username === uploadUserId) || userProfiles[0])?.connected ?? null}
+                            onConnectSocials={isManaged ? handleConnectSocials : null}
+                            onPlay={(time) => handleClipPlay(time)}
+                            onPause={handleClipPause}
+                            onBulkSubtitle={handleBulkSubtitles}
+                            clipCount={results.clips.length}
+                            bulkProgress={bulkSub}
+                          />
+                        );
+                      })}
                     </div>
                   ) : (
                     status === 'processing' ? (

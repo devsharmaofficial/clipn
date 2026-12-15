@@ -6,6 +6,7 @@ Mount only in local mode; this router is not a multi-user authorization layer.
 import json
 import os
 import re
+import shutil
 import tempfile
 import threading
 from datetime import datetime, timezone
@@ -62,6 +63,45 @@ class LocalWorkspace:
         except (FileNotFoundError, ValueError):
             return {"clips": []}
 
+    def info(self, job_id):
+        directory = self.directory(job_id)
+        path = directory / ".project-info.json"
+        if path.is_symlink():
+            raise HTTPException(409, "Invalid project info")
+        try:
+            value = json.loads(path.read_text())
+            return {"source": value.get("source"), "draft": value.get("draft") is True}
+        except (FileNotFoundError, ValueError, TypeError, AttributeError):
+            # Older projects predate the sidecar. Their render metadata still
+            # records the original downloaded or uploaded source filename.
+            for metadata in directory.glob("*_metadata.json"):
+                try:
+                    name = json.loads(metadata.read_text()).get("source_video")
+                    if name:
+                        return {"source": {"kind": "file", "label": Path(name).name},
+                                "draft": False}
+                except (OSError, ValueError, TypeError, AttributeError):
+                    continue
+            return {"source": None, "draft": False}
+
+    def mark_draft(self, job_id, draft=True):
+        with self.lock:
+            self.result(job_id)
+            directory = self.directory(job_id)
+            info = self.info(job_id)
+            info["draft"] = bool(draft)
+            fd, tmp = tempfile.mkstemp(prefix=".project-info-", dir=directory)
+            try:
+                with os.fdopen(fd, "w") as output:
+                    json.dump(info, output)
+                    output.flush()
+                    os.fsync(output.fileno())
+                os.replace(tmp, directory / ".project-info.json")
+            finally:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+            return {"ok": True, **info}
+
     def save(self, job_id, update):
         with self.lock:
             result = self.result(job_id)
@@ -116,13 +156,28 @@ class LocalWorkspace:
                     project_videos.append({"id": f"{directory.name}:{index}", "job_id": directory.name,
                         "clip_index": index, "title": clip.get("video_title_for_youtube_short") or "Short",
                         "filename": filename, "view_url": url, "download_url": url, "created_at": created})
-                if project_videos:
-                    projects.append({"job_id": directory.name, "title": project_videos[0]["title"],
-                        "created_at": created, "clip_count": len(project_videos)})
-                    videos.extend(project_videos)
+                # Keep the project visible even when a clip file is temporarily
+                # unavailable or was cleaned up. The project itself is the unit
+                # shown in the library; individual videos are its children.
+                title = (project_videos[0]["title"] if project_videos
+                         else directory.name)
+                info = self.info(directory.name)
+                projects.append({"job_id": directory.name, "title": title,
+                    "created_at": created, "clip_count": len(project_videos),
+                    **info})
+                videos.extend(project_videos)
             except (HTTPException, OSError, ValueError, TypeError):
                 continue
         return sorted(projects, key=lambda p: p["created_at"], reverse=True), sorted(videos, key=lambda p: p["created_at"], reverse=True)
+
+    def delete(self, job_id):
+        """Remove one local project and its uploaded source files."""
+        directory = self.directory(job_id)
+        shutil.rmtree(directory)
+        for path in self.root.parent.joinpath("uploads").glob(f"{job_id}_*"):
+            if path.is_file() or path.is_symlink():
+                path.unlink()
+        return {"ok": True, "job_id": job_id}
 
 
 def create_router(workspace):
@@ -133,6 +188,12 @@ def create_router(workspace):
         require_local_request(request)
         return {"projects": workspace.inventory()[0]}
 
+    @router.get("/api/projects/{job_id}/info")
+    def project_info(job_id: str, request: Request):
+        require_local_request(request)
+        workspace.result(job_id)
+        return workspace.info(job_id)
+
     @router.get("/api/history")
     def history(request: Request):
         require_local_request(request)
@@ -142,5 +203,15 @@ def create_router(workspace):
     def save(job_id: str, update: StateUpdate, request: Request):
         require_local_request(request)
         return workspace.save(job_id, update)
+
+    @router.put("/api/projects/{job_id}/draft")
+    def mark_draft(job_id: str, request: Request):
+        require_local_request(request)
+        return workspace.mark_draft(job_id)
+
+    @router.delete("/api/projects/{job_id}")
+    def delete(job_id: str, request: Request):
+        require_local_request(request)
+        return workspace.delete(job_id)
 
     return router

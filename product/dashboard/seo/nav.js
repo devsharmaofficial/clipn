@@ -130,7 +130,7 @@ export function renderNav({ lang = 'en', signedIn = false, showLogin = true } = 
   const login = signedIn || !showLogin ? '' : `<a class="osn-login" href="${LOGIN_HREF}">${esc(t.login)}</a>`
   return `<header class="osn" data-osn>
 <div class="osn-bar">
-  <a class="osn-brand" href="/"><img src="/logo-openshorts.png" alt="OpenShorts logo" width="28" height="28"><span>openshorts</span></a>
+  <a class="osn-brand" href="/"><img src="/logo-clipn.png" alt="Clipn logo" width="28" height="28"><span>clipn</span></a>
   <input type="checkbox" id="osn-toggle" class="osn-toggle" aria-label="${esc(t.menu)}">
   <label for="osn-toggle" class="osn-burger" title="${esc(t.menu)}">${BURGER}</label>
   <nav class="osn-menu" aria-label="${esc(t.main)}">
@@ -146,6 +146,18 @@ export function renderNav({ lang = 'en', signedIn = false, showLogin = true } = 
  * so the same block works inside the SPA and on the static pages, which load
  * neither Tailwind nor each other's variables. */
 export const NAV_CSS = `
+.clipn-moonis .osn{background:#132b43;border-bottom-color:rgba(255,255,255,.16)}
+.clipn-moonis .osn-brand{font-family:var(--font-body);font-weight:700;letter-spacing:-.04em}
+.clipn-moonis .osn-top,.clipn-moonis .osn-dd>summary,.clipn-moonis .osn-login{color:#eee8da}
+.clipn-moonis .osn-top:hover,.clipn-moonis .osn-dd>summary:hover,.clipn-moonis .osn-dd[open]>summary,.clipn-moonis .osn-login:hover{color:#ff654f}
+.clipn-moonis .osn-cta{background:#ff654f;color:#172a3d;border-radius:3px;font-weight:700}
+.clipn-moonis .osn-cta:hover{color:#172a3d;filter:brightness(1.08)}
+.clipn-moonis .osn-panel{background:#18344f;border-color:#ffffff30}
+.clipn-moonis .osn-panel a{color:#eee8da}
+.clipn-moonis .osn-panel a:hover{background:#ffffff15;color:#fff}
+.clipn-moonis .osn-panel small{color:#c1c8ca}
+.clipn-moonis .osn-brand img{object-fit:cover;border-radius:3px}
+@media(max-width:63.99rem){.clipn-moonis .osn-menu{background:#132b43;border-bottom-color:#ffffff30}}
 .osn{position:sticky;top:0;z-index:50;background:oklch(13% 0.014 265);border-bottom:1px solid oklch(96% 0.006 262 / .08);
   font-family:"Geist",ui-sans-serif,system-ui,-apple-system,sans-serif;font-size:.875rem;line-height:1.4}
 .osn *{box-sizing:border-box}

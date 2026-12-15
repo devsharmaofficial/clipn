@@ -68,6 +68,13 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
     const whyRef = useRef(null);
     const [whyOpen, setWhyOpen] = useState(false);
     const [whyClamped, setWhyClamped] = useState(false);
+    const [postizReady, setPostizReady] = useState(false);
+    useEffect(() => {
+        apiFetch('/api/product/schedules')
+            .then((res) => res.ok ? res.json() : null)
+            .then((data) => setPostizReady(!!data?.providers?.postiz))
+            .catch(() => setPostizReady(false));
+    }, []);
     useEffect(() => {
         const el = whyRef.current;
         if (!el) return;
@@ -270,7 +277,24 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
     // cut, graded picture). The server renders a new file both ways, so the
     // card remounts from it exactly like after a recut.
     const isPro = clip.mode === 'pro';
-    const [isSwitchingMode, setIsSwitchingMode] = useState(false);
+    const modeTaskKey = `clipn_mode_${jobId}_${index}`;
+    const [isSwitchingMode, setIsSwitchingMode] = useState(() => localStorage.getItem(modeTaskKey) === '1');
+    useEffect(() => {
+        if (!isSwitchingMode) return;
+        const timer = setInterval(async () => {
+            try {
+                const res = await apiFetch(`/api/clip/${jobId}/${index}/mode/status`);
+                if (!res.ok) return;
+                const data = await res.json();
+                if (data.status === 'idle') {
+                    localStorage.removeItem(modeTaskKey);
+                    setIsSwitchingMode(false);
+                    window.location.reload();
+                }
+            } catch { /* next poll */ }
+        }, 2500);
+        return () => clearInterval(timer);
+    }, [isSwitchingMode, jobId, index, modeTaskKey]);
     // Pro mode frames a face in a vertical clip: on a horizontal or square
     // one the server refuses, so the switch is not offered there. Unknown
     // until the video's metadata loads, and offered meanwhile.
@@ -278,6 +302,7 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
     const canSwitchMode = Boolean(onModeChanged) && (isUpright || isPro);
     const handleMode = async () => {
         setIsSwitchingMode(true);
+        localStorage.setItem(modeTaskKey, '1');
         setEditError(null);
         try {
             const res = await apiFetch('/api/clip/mode', {
@@ -302,8 +327,15 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
             setEditError(e.message);
             setTimeout(() => setEditError(null), 6000);
         } finally {
+            localStorage.removeItem(modeTaskKey);
             setIsSwitchingMode(false);
         }
+    };
+    const stopMode = async () => {
+        try {
+            const res = await apiFetch(`/api/clip/${jobId}/${index}/mode/cancel`, { method: 'POST' });
+            if (!res.ok) throw new Error('Could not stop pro mode.');
+        } catch (e) { setEditError(e.message); }
     };
 
     const [clipDuration, setClipDuration] = useState(() => {
@@ -357,7 +389,7 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
     const handleConnectAccounts = () => {
         setShowModal(false);
         if (onConnectSocials) onConnectSocials();
-        else window.open('https://app.upload-post.com', '_blank', 'noopener');
+        else window.open('http://localhost:4007/auth', '_blank', 'noopener');
     };
 
     // Initialize/Reset form when modal opens
@@ -552,6 +584,14 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
                     shadow: options.shadow || 0,
                     max_chars: options.maxChars ?? null,
                     max_duration: options.maxDuration ?? null,
+                    caption_engine: options.captionEngine || 'ass',
+                    subtle_style: options.subtleStyle || 'glide',
+                    caption_accent: options.captionAccent || null,
+                    caption_y: options.captionY ?? null,
+                    caption_scale: options.captionScale ?? null,
+                    caption_case: options.captionCase || null,
+                    caption_shadow: options.captionShadow ?? null,
+                    caption_highlights: options.captionHighlights ?? null,
                     input_filename: serverVideoFile,
                     // Edited caption text (clip-relative ms); null = server
                     // regenerates from the transcript as before.
@@ -748,7 +788,7 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
     };
 
     // Managed (cloud plan/trial) users post with the server-side key — no BYOK needed
-    const canPost = isManaged || (uploadPostKey && uploadUserId);
+    const canPost = postizReady;
 
     const handlePost = async () => {
         if (!canPost) {
@@ -776,6 +816,29 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
         setPostResult(null);
 
         try {
+            if (postizReady) {
+                const when = isScheduling && scheduleDate
+                    ? new Date(scheduleDate)
+                    : new Date(Date.now() + 60_000);
+                const response = await apiFetch('/api/product/schedules', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        job_id: jobId,
+                        clip_index: index,
+                        title: postTitle || 'Viral Short',
+                        platforms: Object.keys(platforms).filter((k) => platforms[k]),
+                        scheduled_at: when.toISOString(),
+                        provider: 'postiz',
+                        client_request_id: crypto.randomUUID(),
+                    }),
+                });
+                const body = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(body.detail || 'Could not schedule with Clipn.');
+                setPostResult({ success: true, msg: isScheduling ? 'Scheduled successfully!' : 'Queued for publishing.' });
+                setTimeout(() => { setShowModal(false); setPostResult(null); }, 3000);
+                return;
+            }
             const payload = {
                 job_id: jobId,
                 clip_index: index,
@@ -856,12 +919,11 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
 
     return (
         <div className="card overflow-hidden flex flex-col md:flex-row group hover:border-rule2 transition-colors animate-fade md:min-h-[420px]" style={{ animationDelay: `${index * 0.1}s` }}>
-            {/* Left: Video Preview — 9:16 column matching the fixed card height */}
-            {/* A full-width 9:16 preview on a phone is ~640px tall on its own,
-                which pushed the title, captions and every action off-screen.
-                Capping the height and centring keeps the whole card scannable
-                without letterboxing the clip. */}
-            <div className="w-full max-w-[calc(64vh*0.5625)] md:max-w-none mx-auto md:mx-0 md:w-[236px] bg-black relative shrink-0 aspect-[9/16] md:aspect-auto group/video">
+            {/* Keep the preview at the clip's portrait ratio even when the
+                details beside it make the card taller. Stretching this column
+                to the card height letterboxed a correctly rendered 9:16 clip
+                and left a large black band below the picture. */}
+            <div className="w-full max-w-[calc(64vh*0.5625)] md:max-w-none mx-auto md:mx-0 md:w-[236px] md:self-start bg-black relative shrink-0 aspect-[9/16] group/video">
                 <video
                     ref={videoRef}
                     src={playbackUrl}
@@ -915,7 +977,7 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
                     {Number.isFinite(clip.predicted_score) && (
                         <span
                             className="bg-black/70 font-mono text-micro uppercase px-2 py-1 rounded-full flex items-center gap-1"
-                            title="ClipFoundry's estimate of how well this clip may perform, from 0 to 100"
+                            title="Clipn's estimate of how well this clip may perform, from 0 to 100"
                         >
                             <TrendingUp size={11} className="shrink-0 text-muted" />
                             <span className="text-muted">viral</span>
@@ -959,7 +1021,7 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
                                 ref={whyRef}
                                 className={`text-xs text-muted leading-snug line-clamp-2 break-words ${whyClamped ? 'cursor-pointer' : ''}`}
                                 onClick={() => whyClamped && setWhyOpen(v => !v)}
-                                aria-label="why ClipFoundry picked this moment"
+                                aria-label="why Clipn picked this moment"
                             >
                                 {clip.why}
                             </p>
@@ -1048,6 +1110,7 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
                         </span>
                     </button>
                 )}
+                {isSwitchingMode && <button type="button" onClick={stopMode} className="mb-3 rounded-input border border-rule px-3 py-2 text-xs text-ink hover:border-danger">Stop pro mode</button>}
                 {canSwitchMode && (isPro || !clip.pro_suggested) && (
                     <p className="mb-2 text-[11px] leading-snug text-muted">
                         {isPro

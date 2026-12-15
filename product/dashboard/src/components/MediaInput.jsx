@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Link2, Upload, FileVideo, X, Info, Loader2, ChevronDown } from 'lucide-react';
+import { Link2, Upload, FileVideo, X, Info, Loader2, ChevronDown, ScanSearch } from 'lucide-react';
 import { track } from '../lib/analytics';
 import { getApiUrl } from '../config';
 import SourceCost from './SourceCost';
@@ -16,6 +16,19 @@ const SUPPORTED_PLATFORMS = [
 // says so the moment the file is picked (a 27 s upload used to end in a bare
 // "That run failed").
 const MIN_SOURCE_SECONDS = 45;
+
+// Some deployments return an empty body or plain text when the quality
+// endpoint fails. Reading text first lets the UI handle all of those responses
+// without throwing "Unexpected end of JSON input".
+const readJsonResponse = async (response) => {
+    const text = await response.text();
+    if (!text.trim()) return {};
+    try {
+        return JSON.parse(text);
+    } catch {
+        return { detail: text.trim() };
+    }
+};
 
 // Duration of a local video file in seconds, or null when the browser cannot
 // read it (unsupported codec): then the server stays the judge.
@@ -39,6 +52,10 @@ export default function MediaInput({ onProcess, isProcessing }) {
     // File upload is the primary path; the link is secondary.
     const [mode, setMode] = useState('file'); // 'file' | 'url'
     const [url, setUrl] = useState('');
+    const [qualityInfo, setQualityInfo] = useState(null);
+    const [qualityLoading, setQualityLoading] = useState(false);
+    const [sourceQuality, setSourceQuality] = useState('max');
+    const [qualityError, setQualityError] = useState('');
     const [file, setFile] = useState(null);
     const [fileSeconds, setFileSeconds] = useState(null);
     const fileTooShort = fileSeconds != null && fileSeconds < MIN_SOURCE_SECONDS;
@@ -50,6 +67,8 @@ export default function MediaInput({ onProcess, isProcessing }) {
     // Advanced generation controls — empty string means "let the AI decide",
     // which keeps the default pipeline behavior untouched.
     const [showAdvanced, setShowAdvanced] = useState(false);
+    const [showTranscript, setShowTranscript] = useState(false);
+    const [transcriptText, setTranscriptText] = useState('');
     const [targetClips, setTargetClips] = useState('');
     const [clipMinSeconds, setClipMinSeconds] = useState('');
     const [clipMaxSeconds, setClipMaxSeconds] = useState('');
@@ -134,6 +153,7 @@ export default function MediaInput({ onProcess, isProcessing }) {
             layout,
             sourceStart: range ? Math.round(range.start) : null,
             sourceEnd: range ? Math.round(range.end) : null,
+            transcriptText: transcriptText.trim() || null,
         };
         try {
             localStorage.setItem('os_auto_hook', autoHook ? '1' : '0');
@@ -141,7 +161,7 @@ export default function MediaInput({ onProcess, isProcessing }) {
             localStorage.setItem('os_layout', layout);
         } catch { /* ignore */ }
         if (mode === 'url' && url) {
-            onProcess({ type: 'url', payload: url, acknowledged: true, outputFormat, ...advanced });
+            onProcess({ type: 'url', payload: url, acknowledged: true, outputFormat, sourceQuality, ...advanced });
         } else if (mode === 'file' && file && !fileTooShort) {
             onProcess({ type: 'file', payload: file, acknowledged: true, outputFormat, ...advanced });
         }
@@ -189,7 +209,7 @@ export default function MediaInput({ onProcess, isProcessing }) {
                             <input
                                 type="url"
                                 value={url}
-                                onChange={(e) => setUrl(e.target.value)}
+                                onChange={(e) => { setUrl(e.target.value); setQualityInfo(null); setSourceQuality('max'); setQualityError(''); }}
                                 placeholder="https://... paste a video link"
                                 className="input-field pr-11"
                                 required
@@ -220,6 +240,40 @@ export default function MediaInput({ onProcess, isProcessing }) {
                                 )}
                             </div>
                         </div>
+                        <button type="button" disabled={!url || qualityLoading || isProcessing}
+                            onClick={async () => {
+                                setQualityLoading(true); setQualityError(''); setQualityInfo(null);
+                                try {
+                                    const response = await fetch(getApiUrl('/api/tools/youtube-quality'), {
+                                        method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({ url }),
+                                    });
+                                    const data = await readJsonResponse(response);
+                                    if (!response.ok) {
+                                        throw new Error(data.detail || `Could not inspect this video (HTTP ${response.status}).`);
+                                    }
+                                    if (!data || !Array.isArray(data.available_heights) || data.available_heights.length === 0) {
+                                        throw new Error('The video quality service returned no usable quality information. Please try again.');
+                                    }
+                                    setQualityInfo(data);
+                                    setSourceQuality(String(data.max_height || 'max'));
+                                } catch (error) { setQualityError(error.message); }
+                                finally { setQualityLoading(false); }
+                            }} className="btn-quiet flex items-center gap-2 text-xs">
+                            {qualityLoading ? <Loader2 size={14} className="animate-spin"/> : <ScanSearch size={14}/>}
+                            {qualityLoading ? 'Checking available quality…' : 'Check video quality'}
+                        </button>
+                        {qualityInfo && <div className="flex flex-wrap items-center gap-2 text-xs text-muted" role="status">
+                            <span>Available source quality:</span>
+                            <select aria-label="Source video quality" className="input-field !w-auto py-1.5"
+                                value={sourceQuality} onChange={(e) => setSourceQuality(e.target.value)}>
+                                {qualityInfo.available_heights.map((height) => <option key={height} value={String(height)}>
+                                    {height === qualityInfo.max_height ? `${height}p · maximum (default)` : `${height}p`}
+                                </option>)}
+                            </select>
+                            <span>Clip resolution follows source, then adapts to your output aspect ratio.</span>
+                        </div>}
+                        {qualityError && <p role="alert" className="text-xs text-danger">{qualityError}</p>}
                     </div>
                 ) : (
                     <div
@@ -263,6 +317,21 @@ export default function MediaInput({ onProcess, isProcessing }) {
                         )}
                     </div>
                 )}
+
+                <div className="mt-5 rounded-input border border-rule bg-paper3/40 p-3 sm:p-4">
+                    <button type="button" onClick={() => setShowTranscript((v) => !v)}
+                        className="flex w-full items-center justify-between text-left text-sm text-ink2">
+                        <span className="flex items-center gap-2"><span className="text-brass">✦</span> I already have a timestamped transcript</span>
+                        <ChevronDown size={15} className={`transition-transform ${showTranscript ? 'rotate-180' : ''}`} />
+                    </button>
+                    {showTranscript && <div className="mt-3 animate-fade">
+                        <textarea value={transcriptText} onChange={(e) => setTranscriptText(e.target.value)}
+                            rows={7} className="input-field w-full resize-y font-mono text-xs leading-relaxed"
+                            placeholder={'Paste SRT, VTT, or timestamped lines…\n\n00:00:12,500 --> 00:00:18,200\nThis is the spoken line.'}
+                            aria-label="Timestamped transcript" />
+                        <p className="mt-2 text-[11px] leading-relaxed text-muted">SRT, VTT, or lines like <code>[00:12.500] your words</code>. Clipn will skip Whisper and use these timings.</p>
+                    </div>}
+                </div>
 
                 <SourceCost
                     mode={mode}

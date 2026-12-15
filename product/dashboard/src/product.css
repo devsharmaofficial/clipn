@@ -16,3 +16,89 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
+
+/* Moonis visual language applied to Clipn surfaces; component structure and
+   interaction states remain owned by the existing Clipn UI. */
+.clipn-moonis {
+  color-scheme: light;
+  background-color: #f1ead8;
+  background-image: linear-gradient(rgba(241, 234, 216, .91), rgba(241, 234, 216, .91)), url('/brand/paper-grain.png');
+  background-size: auto, 420px 420px;
+}
+.clipn-moonis h1,
+.clipn-moonis h2,
+.clipn-moonis h3,
+.clipn-moonis .font-display {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0;
+}
+.clipn-moonis .input-field,
+.clipn-moonis input:not([type='checkbox']):not([type='radio']):not([type='range']),
+.clipn-moonis select,
+.clipn-moonis textarea {
+  color: #172f49;
+  border-radius: 3px;
+}
+.clipn-moonis .btn-primary {
+  background: #ff6855;
+  color: #172f49;
+  border-radius: 3px;
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  font-weight: 700;
+  letter-spacing: .025em;
+}
+.clipn-moonis .card,
+.clipn-moonis .glass-panel {
+  border-radius: 3px;
+  box-shadow: none;
+  background-image: linear-gradient(rgba(248, 244, 233, .94), rgba(248, 244, 233, .94)), url('/brand/paper-grain.png');
+  background-size: auto, 420px 420px;
+}
+.clipn-moonis :is(button, [role='tab'], [role='button']):focus-visible,
+.clipn-moonis :is(input, select, textarea):focus-visible {
+  outline-color: #d34e40;
+}
+
+
+/* Clipn polish: editorial hierarchy, clear controls, restrained feedback. */
+.clipn-moonis {
+  --radius-card: 8px;
+  --radius-input: 6px;
+  --color-muted: #536477;
+  --rgb-muted: 83 100 119;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+}
+.clipn-moonis h1, .clipn-moonis h2 { text-wrap: balance; }
+.clipn-moonis p { text-wrap: pretty; }
+.clipn-moonis .font-display { font-weight: 400; }
+.clipn-moonis .card, .clipn-moonis .glass-panel {
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgb(23 47 73 / .04), 0 12px 32px rgb(23 47 73 / .035);
+}
+.clipn-moonis :is(.btn-primary,.btn-ghost,.btn-quiet) {
+  min-height: 44px;
+  border-radius: 6px;
+  transition: transform 160ms var(--ease-out), background-color 180ms ease, box-shadow 180ms ease;
+}
+.clipn-moonis .btn-primary {
+  font-family: var(--font-body);
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: -.01em;
+  box-shadow: 0 2px 0 rgb(23 47 73 / .12);
+}
+.clipn-moonis :is(.btn-primary,.btn-ghost,.btn-quiet):active:not(:disabled) { transform: scale(.98); }
+.clipn-moonis .input-field { min-height: 46px; border-radius: 6px; transition: border-color 160ms ease, box-shadow 160ms ease; }
+.clipn-moonis .input-field:focus { box-shadow: 0 0 0 3px rgb(204 73 61 / .12); }
+.clipn-moonis :is(button,a,input,select,textarea,summary):focus-visible { outline: 2px solid #17304a; outline-offset: 4px; }
+.clipn-moonis button:not(:disabled), .clipn-moonis summary { cursor: pointer; }
+@media (hover:hover) and (pointer:fine) {
+  .clipn-moonis .btn-primary:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 12px rgb(23 47 73 / .13); }
+  .clipn-moonis .card-hover:hover { transform: translateY(-2px); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .clipn-moonis *, .clipn-moonis *::before, .clipn-moonis *::after { animation: none !important; transition-duration: .01ms !important; scroll-behavior:auto !important; }
+  .clipn-moonis :is(.btn-primary,.btn-ghost,.btn-quiet,.card-hover) { transform:none !important; }
+}

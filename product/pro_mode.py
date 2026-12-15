@@ -957,17 +957,37 @@ def words_for(transcript, segments):
     return words
 
 
-def run(clip_path, out_path, words=(), ranges=(), wait=0.0, titles=(), hook_seconds=0.0):
+def run(clip_path, out_path, words=(), ranges=(), wait=0.0, titles=(), hook_seconds=0.0,
+        cancel_event=None):
     """Render in a process of its own, under a host slot. Returns render()'s
     dict. Raises Busy, NotApplicable or RuntimeError."""
     with slot(wait):
         try:
-            result = subprocess.run(
+            process = subprocess.Popen(
                 [sys.executable, os.path.abspath(__file__), clip_path, out_path],
-                input=json.dumps({"words": list(words), "ranges": list(ranges or []),
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            payload = json.dumps({"words": list(words), "ranges": list(ranges or []),
                                   "titles": list(titles or []),
-                                  "hook_seconds": float(hook_seconds or 0)}).encode(),
-                capture_output=True, timeout=RENDER_TIMEOUT_SECONDS)
+                                  "hook_seconds": float(hook_seconds or 0)}).encode()
+            deadline = time.monotonic() + RENDER_TIMEOUT_SECONDS
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    process.kill()
+                    process.communicate()
+                    if os.path.exists(out_path):
+                        os.remove(out_path)
+                    raise RuntimeError("pro render stopped")
+                try:
+                    stdout, stderr = process.communicate(input=payload, timeout=0.5)
+                    result = type('RenderResult', (), {'stdout': stdout, 'stderr': stderr,
+                                                       'returncode': process.returncode})()
+                    break
+                except subprocess.TimeoutExpired:
+                    payload = None
+                    if time.monotonic() >= deadline:
+                        process.kill()
+                        process.communicate()
+                        raise
         except subprocess.TimeoutExpired:
             if os.path.exists(out_path):
                 os.remove(out_path)
@@ -989,7 +1009,7 @@ _REPLACED = ("start", "end", "recipe", "layout_ranges", "crop_overrides", "capti
 
 
 def convert(base_path, clean_name, clip, transcript, wait=0.0, api_key=None,
-            hook_seconds=0.0, caption_style=None):
+            hook_seconds=0.0, caption_style=None, cancel_event=None):
     """Render the pro version of a clip from its clean file ``base_path``.
 
     Returns (clean pro filename, updates for the clip's metadata). The pro
@@ -1013,7 +1033,7 @@ def convert(base_path, clean_name, clip, transcript, wait=0.0, api_key=None,
     words = words_for(transcript, segments)
     titles = pick_titles(words, clip.get("video_title_for_youtube_short") or "", api_key)
     result = run(base_path, out_path, words, ranges, wait, titles=titles,
-                 hook_seconds=hook_seconds)
+                 hook_seconds=hook_seconds, cancel_event=cancel_event)
 
     kept = [{"start": a, "end": b} for a, b in result["keep"]]
     new_segments = source_segments(result["keep"], segments)

@@ -29,6 +29,11 @@ from pydantic import BaseModel
 
 DEFAULT_MODEL = "llama3.1:8b"
 DEFAULT_TIMEOUT = 600.0  # local models on CPU are slow; a scoring batch can take minutes
+# Ollama starts with a 4096-token context unless its server is explicitly
+# configured otherwise. Keep requests inside that safe default; callers can
+# raise this only when they have also raised OLLAMA_CONTEXT_LENGTH.
+DEFAULT_CONTEXT = 4096
+DEFAULT_MAX_TOKENS = 768
 
 
 def provider() -> str:
@@ -68,6 +73,13 @@ def _timeout() -> float:
         return DEFAULT_TIMEOUT
 
 
+def _int_setting(name: str, default: int, minimum: int, maximum: int) -> int:
+    try:
+        return max(minimum, min(maximum, int(os.environ.get(name) or default)))
+    except (TypeError, ValueError):
+        return default
+
+
 def _headers() -> dict:
     # Ollama ignores the key but the OpenAI client convention (and vLLM with
     # --api-key) wants the header present; "ollama" is the documented placeholder.
@@ -96,6 +108,18 @@ def _is_format_rejection(resp: httpx.Response) -> bool:
         or "format" in body
 
 
+def _is_context_rejection(resp: httpx.Response) -> bool:
+    """Whether the endpoint rejected a request before generation for context."""
+    if resp.status_code not in (400, 413, 422):
+        return False
+    body = resp.text.lower()
+    return any(phrase in body for phrase in (
+        "prompt is longer than the context", "context length",
+        "context window", "number of tokens", "input is too long",
+        "maximum context length",
+    ))
+
+
 def generate_json(prompt: str, schema: Type[BaseModel], model: Optional[str] = None,
                   images: Optional[list[str]] = None,
                   ) -> Tuple[dict, Optional[dict]]:
@@ -120,7 +144,23 @@ def generate_json(prompt: str, schema: Type[BaseModel], model: Optional[str] = N
     last_rejection: Optional[str] = None
     with _client() as client:
         for fmt in _response_formats(schema):
-            body = {"model": model, "messages": messages, "temperature": 0.2, "stream": False}
+            # Ollama applies these through its OpenAI-compatible endpoint.
+            # Keeping the model warm matters on a laptop: otherwise each
+            # scoring/detail request can pay model load time again. The larger
+            # context lets one Gemma call rank more windows without truncation;
+            # the output cap is generous for the requested JSON schemas.
+            body = {
+                "model": model,
+                "messages": messages,
+                "temperature": 0.2,
+                "stream": False,
+                "max_tokens": _int_setting("LLM_MAX_TOKENS", DEFAULT_MAX_TOKENS, 512, 8192),
+                "options": {
+                    "num_ctx": _int_setting("LLM_CONTEXT_LENGTH", DEFAULT_CONTEXT, 4096, 131072),
+                    "num_predict": _int_setting("LLM_MAX_TOKENS", DEFAULT_MAX_TOKENS, 512, 8192),
+                    "keep_alive": os.environ.get("LLM_KEEP_ALIVE", "10m"),
+                },
+            }
             if fmt is not None:
                 body["response_format"] = fmt
             resp = client.post(url, json=body, headers=_headers())
@@ -129,6 +169,12 @@ def generate_json(prompt: str, schema: Type[BaseModel], model: Optional[str] = N
                 # next loop iteration asks for a looser one.
                 last_rejection = resp.text[:200]
                 continue
+            if _is_context_rejection(resp):
+                raise RuntimeError(
+                    "LLM_CONTEXT_OVERFLOW: prompt exceeds the model's configured "
+                    "context window; reduce the scoring batch or increase the "
+                    "Ollama server context length."
+                )
             if resp.status_code >= 400:
                 raise RuntimeError(
                     f"LLM server {resp.status_code} from {url}: {resp.text[:300]}")

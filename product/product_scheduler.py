@@ -12,6 +12,7 @@ from pathlib import Path
 import sqlite3
 import time
 import uuid
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -28,7 +29,7 @@ class ScheduleRequest(BaseModel):
     title: str = Field(min_length=1, max_length=2000)
     platforms: list[str] = Field(min_length=1, max_length=9)
     scheduled_at: datetime
-    provider: str = "upload-post"
+    provider: str = "postiz"
     # Client-generated UUID makes a repeated HTTP submission idempotent.
     client_request_id: uuid.UUID
 
@@ -129,12 +130,33 @@ class PostizAdapter:
             raise ValueError("Save a Postiz API key in Settings first")
         headers = {"Authorization": config["api_key"]}
         try:
-            with file.open("rb") as video, httpx.Client(timeout=180, follow_redirects=False, trust_env=False) as client:
-                upload = client.post(config["url"] + "/api/public/v1/upload", headers=headers,
-                                     files={"file": (file.name, video, "video/mp4")})
+            with httpx.Client(timeout=180, follow_redirects=False, trust_env=False) as client:
+                # Upload through Postiz so the media gets the required ID.
+                # Both containers share /uploads, so normalize the returned
+                # path to a local path and avoid Postiz's blocked localhost URL.
+                output_root = Path(os.environ.get("OUTPUT_DIR", "/app/output")).resolve()
+                try:
+                    relative_file = file.resolve().relative_to(output_root)
+                except ValueError as error:
+                    raise ValueError("Clip is outside the shared output directory") from error
+                with file.open("rb") as video:
+                    upload = client.post(
+                        config["url"] + "/api/public/v1/upload",
+                        headers=headers,
+                        files={"file": (file.name, video, "video/mp4")},
+                    )
                 if upload.status_code >= 400:
-                    raise ValueError(f"Postiz media upload rejected (HTTP {upload.status_code})")
+                    raise ValueError(f"Postiz media upload failed (HTTP {upload.status_code})")
                 media = upload.json()
+                media_path = media.get("path") if isinstance(media, dict) else None
+                if isinstance(media_path, str) and media_path.startswith(("http://", "https://")):
+                    parsed_media_path = urlsplit(media_path).path
+                    if parsed_media_path.startswith("/uploads/"):
+                        # Postiz's public URL is localhost:4007, which is not
+                        # reachable from its worker container. The worker has
+                        # the same /uploads volume, so persist a filesystem
+                        # path and let the provider read it locally.
+                        media["path"] = parsed_media_path
                 integrations = client.get(config["url"] + "/api/public/v1/integrations", headers=headers)
                 if integrations.status_code >= 400:
                     raise ValueError("Postiz could not list connected channels")
@@ -160,9 +182,10 @@ class PostizAdapter:
             raise NeedsReview("Postiz returned a server error; inspect its calendar")
         if response.status_code >= 400:
             try:
-                detail = response.json().get("msg") or response.json().get("message")
+                payload = response.json()
+                detail = payload.get("msg") or payload.get("message") or payload.get("error")
             except ValueError:
-                detail = None
+                detail = response.text.strip().replace("\n", " ")[:500]
             raise ValueError(detail or f"Postiz rejected the post (HTTP {response.status_code})")
         return {"success": True, "provider": "postiz"}
 
@@ -171,9 +194,9 @@ class LocalScheduler:
     def __init__(self, database, resolve_clip, adapter=None, adapters=None, clock=time.time):
         self.database = str(database)
         self.resolve_clip = resolve_clip  # trusted callback(job_id, index) -> existing local Path
-        self.adapter = adapter or UploadPostAdapter()
-        self.adapters = adapters or {"upload-post": self.adapter}
-        self.adapter_name = next(iter(self.adapters), "upload-post")
+        self.adapter = adapter or PostizAdapter()
+        self.adapters = adapters or {"postiz": self.adapter}
+        self.adapter_name = next(iter(self.adapters), "postiz")
         self.clock = clock
         self.task = None
         Path(database).parent.mkdir(parents=True, exist_ok=True)
@@ -193,10 +216,12 @@ class LocalScheduler:
         with closing(self.connect()) as db:
             db.execute("UPDATE schedules SET status='needs_review', message=?, updated=? WHERE status='running'",
                 ("Worker interrupted during submission; verify provider before rescheduling", self.clock()))
+            db.execute("UPDATE schedules SET due=?, updated=? WHERE status='queued' AND due>?",
+                (self.clock(), self.clock(), self.clock()))
             db.commit()
 
     def add(self, request):
-        if request.provider not in {"upload-post", "postiz"}:
+        if request.provider != "postiz":
             raise HTTPException(422, "Unsupported publishing provider")
         if not set(request.platforms) <= PLATFORMS or len(set(request.platforms)) != len(request.platforms):
             raise HTTPException(422, "Unsupported or duplicate platforms")
@@ -224,7 +249,32 @@ class LocalScheduler:
                 return self.public(prior)
             identifier = str(uuid.uuid4())
             db.execute("INSERT INTO schedules VALUES (?,?,?,?,?,0,NULL,?,?)",
-                (identifier, str(request.client_request_id), encoded, request.scheduled_at.timestamp(), "queued", now, now))
+                (identifier, str(request.client_request_id), encoded, now, "queued", now, now))
+            db.commit()
+            return self.public(db.execute("SELECT * FROM schedules WHERE id=?", (identifier,)).fetchone())
+
+    def submit_to_postiz(self, request):
+        """Create the future post now so it appears in Postiz before its due time."""
+        existing = self.add(request)
+        if existing["status"] != "queued":
+            return existing
+        identifier = existing["id"]
+        with closing(self.connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute("UPDATE schedules SET status='running', attempts=attempts+1, updated=? WHERE id=? AND status='queued'", (self.clock(), identifier)).rowcount
+            db.commit()
+        if not changed:
+            return next(row for row in self.list() if row["id"] == identifier)
+        status, message = "succeeded", None
+        try:
+            file = Path(self.resolve_clip(request.job_id, request.clip_index))
+            self.adapters["postiz"].send(existing, file)
+        except NeedsReview as error:
+            status, message = "needs_review", str(error)
+        except Exception as error:
+            status, message = "failed", str(error)[:500]
+        with closing(self.connect()) as db:
+            db.execute("UPDATE schedules SET status=?, message=?, updated=? WHERE id=?", (status, message, self.clock(), identifier))
             db.commit()
             return self.public(db.execute("SELECT * FROM schedules WHERE id=?", (identifier,)).fetchone())
 
@@ -267,8 +317,8 @@ class LocalScheduler:
             message = "Provider unavailable before submission"
         except NeedsReview as error:
             status, message = "needs_review", str(error)
-        except (ValueError, FileNotFoundError, HTTPException):
-            status, message = "failed", "Clip unavailable or provider configuration/request rejected"
+        except (ValueError, FileNotFoundError, HTTPException) as error:
+            status, message = "failed", str(error)[:500] or "Clip unavailable or provider configuration/request rejected"
         except Exception:
             status, message = "needs_review", "Unexpected submission error; verify provider before rescheduling"
         with closing(self.connect()) as db:
@@ -310,6 +360,11 @@ def create_router(scheduler):
     def schedule(payload: ScheduleRequest, request: Request):
         require_local_request(request)
         return scheduler.add(payload)
+
+    @router.post("/api/product/schedules/postiz", status_code=201)
+    async def submit_postiz(payload: ScheduleRequest, request: Request):
+        require_local_request(request)
+        return await asyncio.to_thread(scheduler.submit_to_postiz, payload)
 
     @router.delete("/api/product/schedules/{identifier}")
     def cancel(identifier: str, request: Request):

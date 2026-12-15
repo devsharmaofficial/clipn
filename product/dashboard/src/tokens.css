@@ -5,6 +5,18 @@
  */
 
 :root {
+  --rgb-paper: 29 32 39;
+  --rgb-paper2: 38 41 49;
+  --rgb-paper3: 48 52 61;
+  --rgb-ink: 244 245 247;
+  --rgb-ink2: 217 220 225;
+  --rgb-muted: 145 151 160;
+  --rgb-brass: 244 156 73;
+  --rgb-brassink: 44 28 14;
+  --rgb-coral: 221 112 87;
+  --rgb-ok: 115 191 146;
+  --rgb-warn: 220 173 88;
+  --rgb-danger: 222 92 92;
   /* paper */
   --color-paper: oklch(13% 0.014 265);
   --color-paper-2: oklch(16.5% 0.015 265);
@@ -50,4 +62,37 @@
   --dur-short: 220ms;
   --dur-reveal: 600ms;
   --dur-pulse: 4s;
+}
+
+/* Clipn landing adopts Moonis's ink-blue and warm editorial paper palette. */
+.clipn-moonis {
+  --rgb-paper: 241 234 216;
+  --rgb-paper2: 232 223 203;
+  --rgb-paper3: 222 211 188;
+  --rgb-ink: 23 47 73;
+  --rgb-ink2: 38 63 88;
+  --rgb-muted: 99 115 131;
+  --rgb-brass: 255 104 85;
+  --rgb-brassink: 23 47 73;
+  --rgb-coral: 204 73 61;
+  --rgb-ok: 47 118 89;
+  --rgb-warn: 170 112 35;
+  --rgb-danger: 189 57 50;
+  --color-paper: #f2eedf;
+  --color-paper-2: #e9e3d3;
+  --color-paper-3: #ded6c3;
+  --color-ink: #17304a;
+  --color-ink-2: #33495a;
+  --color-muted: #66747b;
+  --color-rule: rgba(23,48,74,.17);
+  --color-rule-2: rgba(23,48,74,.28);
+  --rule-blueprint: rgba(23,48,74,.075);
+  --color-accent: #ff654f;
+  --color-accent-ink: #17304a;
+  --color-accent-2: #cb4739;
+  --color-glow: rgba(255,101,79,.34);
+  --color-paper-emit: rgba(255,101,79,.08);
+  --color-focus: #e75645;
+  --font-display: "Clipn Display", "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Geist", ui-sans-serif, system-ui, sans-serif;
 }

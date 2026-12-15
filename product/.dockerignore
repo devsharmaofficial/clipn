@@ -73,3 +73,4 @@ README.md
 
 # Rust build output
 osrender/target/
+.model-cache/

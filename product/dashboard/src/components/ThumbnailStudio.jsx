@@ -6,6 +6,7 @@ import StepIndicator from './ui/StepIndicator';
 import SegmentedControl from './ui/SegmentedControl';
 
 const STEPS = ['Input', 'Titles', 'Generate', 'Description', 'Publish'];
+const STUDIO_SESSION_KEY = 'clipn_studio_session';
 
 // The server's reason ("This video is 240 minutes long...") instead of raw JSON.
 function errorDetail(text) {
@@ -130,6 +131,88 @@ export default function ThumbnailStudio({ geminiApiKey, localModelReady = false,
   const [isPreprocessing, setIsPreprocessing] = useState(false);
 
   const chatEndRef = useRef(null);
+  const stoppedRef = useRef(false);
+  const uploadVersion = useRef(0);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STUDIO_SESSION_KEY) || 'null');
+      if (!saved || Date.now() - saved.savedAt > 86400000) return;
+      setMode(saved.mode || null);
+      setStep(saved.step || 0);
+      setSessionId(saved.sessionId || null);
+      setPreprocessSessionId(saved.preprocessSessionId || null);
+      setTitles(saved.titles || []);
+      setThumbnailTexts(saved.thumbnailTexts || []);
+      setSelectedTitle(saved.selectedTitle || '');
+      setManualTitle(saved.manualTitle || '');
+      setGeneratedThumbnails(saved.generatedThumbnails || []);
+      setDescription(saved.description || '');
+      setIsAnalyzing(!!saved.isAnalyzing && !!(saved.sessionId || saved.preprocessSessionId));
+      setIsGenerating(!!saved.isGenerating && !!saved.sessionId);
+    } catch { localStorage.removeItem(STUDIO_SESSION_KEY); }
+  }, []);
+
+  useEffect(() => {
+    if (!mode) return;
+    localStorage.setItem(STUDIO_SESSION_KEY, JSON.stringify({ mode, step, sessionId,
+      preprocessSessionId, titles, thumbnailTexts, selectedTitle, manualTitle,
+      generatedThumbnails, description, isAnalyzing, isGenerating, savedAt: Date.now() }));
+  }, [mode, step, sessionId, preprocessSessionId, titles, thumbnailTexts, selectedTitle,
+      manualTitle, generatedThumbnails, description, isAnalyzing, isGenerating]);
+
+  useEffect(() => {
+    if (!isAnalyzing || !(sessionId || preprocessSessionId)) return;
+    const id = sessionId || preprocessSessionId;
+    const timer = setInterval(async () => {
+      try {
+        const response = await apiFetch(`/api/thumbnail/session/${id}`);
+        if (!response.ok) return;
+        const data = await response.json();
+        if (data.titles?.length) {
+          setSessionId(id);
+          setTitles(data.titles);
+          setThumbnailTexts(data.thumbnail_texts || []);
+          setIsAnalyzing(false);
+          setStep(1);
+        }
+      } catch { /* next poll */ }
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [isAnalyzing, sessionId, preprocessSessionId]);
+
+  useEffect(() => {
+    if (!isGenerating || !sessionId) return;
+    const timer = setInterval(async () => {
+      try {
+        const response = await apiFetch(`/api/thumbnail/session/${sessionId}`);
+        if (!response.ok) return;
+        const data = await response.json();
+        if (data.thumbnails?.length) {
+          setGeneratedThumbnails(data.thumbnails);
+          setIsGenerating(false);
+        }
+      } catch { /* next poll */ }
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [isGenerating, sessionId]);
+
+  const stopStudio = async () => {
+    stoppedRef.current = true;
+    uploadVersion.current += 1;
+    const id = sessionId || preprocessSessionId;
+    if (id) {
+      try {
+        const response = await apiFetch(`/api/thumbnail/session/${id}`, { method: 'DELETE' });
+        if (!response.ok && response.status !== 404) throw new Error(errorDetail(await response.text()));
+      } catch (error) {
+        alert(`Could not stop this project: ${error.message}`);
+        return;
+      }
+    }
+    localStorage.removeItem(STUDIO_SESSION_KEY);
+    handleReset();
+  };
 
   const scrollToBottom = () => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -137,7 +220,15 @@ export default function ThumbnailStudio({ geminiApiKey, localModelReady = false,
 
   // --- Background Pre-upload (starts Whisper immediately) ---
   const handlePreUpload = async (file) => {
+    stoppedRef.current = false;
+    const version = ++uploadVersion.current;
+    const previous = preprocessSessionId || sessionId;
+    if (previous) {
+      try { await apiFetch(`/api/thumbnail/session/${previous}`, { method: 'DELETE' }); }
+      catch { /* old session may already have expired */ }
+    }
     setPreprocessSessionId(null);
+    setSessionId(null);
     setIsPreprocessing(true);
     try {
       const formData = new FormData();
@@ -150,6 +241,10 @@ export default function ThumbnailStudio({ geminiApiKey, localModelReady = false,
 
       if (res.ok) {
         const data = await res.json();
+        if (stoppedRef.current || version !== uploadVersion.current) {
+          await apiFetch(`/api/thumbnail/session/${data.session_id}`, { method: 'DELETE' });
+          return;
+        }
         setPreprocessSessionId(data.session_id);
         console.log(`🎙️ Background Whisper started: ${data.session_id}`);
       }
@@ -163,6 +258,8 @@ export default function ThumbnailStudio({ geminiApiKey, localModelReady = false,
   // --- Step 1: Analyze Video ---
   const handleAnalyze = async () => {
     if (needsTextModel) return alert('Choose a local or BYOK model, or add a Gemini key in Settings.');
+    if (isPreprocessing) return alert('Please wait for the video upload to finish.');
+    if (videoFile && !preprocessSessionId) return alert('The upload did not finish. Choose the video again to retry.');
     setIsAnalyzing(true);
 
     try {
@@ -186,6 +283,7 @@ export default function ThumbnailStudio({ geminiApiKey, localModelReady = false,
       if (!res.ok) throw new Error(errorDetail(await res.text()));
 
       const data = await res.json();
+      if (stoppedRef.current) return;
       setSessionId(data.session_id);
       setTitles(data.titles || []);
       setThumbnailTexts(data.thumbnail_texts || []);
@@ -308,6 +406,7 @@ export default function ThumbnailStudio({ geminiApiKey, localModelReady = false,
       if (!data.thumbnails || data.thumbnails.length === 0) {
         throw new Error('No thumbnails were generated. Your Gemini API key may not have access to image generation.');
       }
+      if (stoppedRef.current) return;
       setGeneratedThumbnails(data.thumbnails);
     } catch (e) {
       if (e instanceof QuotaError) { openQuotaWall(e, 'thumbnails'); return; }
@@ -474,6 +573,8 @@ export default function ThumbnailStudio({ geminiApiKey, localModelReady = false,
     setPublishResult(null);
     setPreprocessSessionId(null);
     setIsPreprocessing(false);
+    setIsAnalyzing(false);
+    setIsGenerating(false);
     setRecommended([]);
   };
 
@@ -491,9 +592,9 @@ export default function ThumbnailStudio({ geminiApiKey, localModelReady = false,
               YouTube Studio
             </h1>
           </div>
-          {step > 0 && (
-            <button onClick={handleReset} className="text-xs lowercase text-muted hover:text-ink transition-colors flex items-center gap-1">
-              <Plus size={12} /> New Project
+          {(step > 0 || preprocessSessionId || isPreprocessing || isAnalyzing || isGenerating) && (
+            <button onClick={stopStudio} className="text-xs lowercase text-muted hover:text-ink transition-colors flex items-center gap-1">
+              <Plus size={12} /> {isPreprocessing || isAnalyzing || isGenerating ? 'Stop and discard' : 'New Project'}
             </button>
           )}
         </div>
@@ -539,7 +640,7 @@ export default function ThumbnailStudio({ geminiApiKey, localModelReady = false,
                 accept="video/*"
                 onFile={(f) => { setVideoFile(f); setMode('video'); handlePreUpload(f); }}
                 file={videoFile}
-                onClear={() => { setVideoFile(null); setPreprocessSessionId(null); }}
+                onClear={() => { stopStudio(); }}
                 icon={Video}
               />
 

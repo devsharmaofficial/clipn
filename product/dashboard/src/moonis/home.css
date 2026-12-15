@@ -1,0 +1,228 @@
+.lunaris-home { color:#f3f0e9; font-family:'Luna Text',sans-serif; }
+.lunaris-home .home-video-shade { background:linear-gradient(90deg,rgba(5,10,12,.85),rgba(5,10,12,.4)),linear-gradient(0deg,rgba(5,10,12,.65),transparent); }
+.lh-header { position:absolute; inset:0 0 auto; z-index:20; display:flex; align-items:center; justify-content:space-between; padding:20px 6vw; }
+.lh-header nav { display:flex; align-items:center; gap:36px; }
+.lh-header a,.lh-hero-bottom a { color:inherit; text-decoration:none; }
+.lh-header nav a { display:flex; align-items:center; gap:10px; font-size:.875rem; }
+.lh-header nav a:last-child { border:1px solid #ffffff60; padding:12px 20px; border-radius:4px; }
+.lh-hero { min-height:100svh; padding:180px 8vw 32px; display:flex; flex-direction:column; justify-content:center; position:relative; }
+.lh-hero-copy { padding:4vh 0 15vh; }
+
+/* Text Reveal Blur Animation for Homescreen Hero */
+.lh-blur-word {
+  display: inline-block;
+  vertical-align: baseline;
+  will-change: transform, filter, opacity;
+}
+
+.lh-hero-copy--pending .lh-blur-word,
+.lh-hero-copy--pending .lh-blur-action {
+  opacity: 0;
+  -webkit-filter: blur(14px);
+  filter: blur(14px);
+  -webkit-transform: translateY(12px);
+  transform: translateY(12px);
+  /* Fallback in case hydration or script is delayed */
+  animation: lhBlurRevealFallback 0.8s 2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.lh-hero-copy--revealed .lh-blur-word {
+  animation: lhBlurReveal 0.75s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: var(--blur-delay, 0s);
+}
+
+.lh-hero-copy--revealed .lh-blur-action {
+  will-change: transform, filter, opacity;
+  animation: lhBlurReveal 0.75s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: var(--blur-delay, 0s);
+}
+
+@keyframes lhBlurReveal {
+  0% {
+    opacity: 0;
+    -webkit-filter: blur(14px);
+    filter: blur(14px);
+    -webkit-transform: translateY(12px);
+    transform: translateY(12px);
+  }
+  100% {
+    opacity: 1;
+    -webkit-filter: none;
+    filter: none;
+    -webkit-transform: none;
+    transform: none;
+  }
+}
+
+@keyframes lhBlurRevealFallback {
+  to {
+    opacity: 1;
+    -webkit-filter: none;
+    filter: none;
+    -webkit-transform: none;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lh-hero-copy--pending .lh-blur-word,
+  .lh-hero-copy--pending .lh-blur-action,
+  .lh-hero-copy--revealed .lh-blur-word,
+  .lh-hero-copy--revealed .lh-blur-action {
+    animation: none !important;
+    opacity: 1 !important;
+    -webkit-filter: none !important;
+    filter: none !important;
+    -webkit-transform: none !important;
+    transform: none !important;
+  }
+}
+.lunaris-home h1,.lunaris-home h2,.lunaris-home h3 { font-family:'Luna Text',sans-serif; font-weight:400; text-wrap:balance; letter-spacing:-.04em; }
+.lunaris-home h1 { font-size:clamp(3rem,6.5vw,6.5rem); line-height:1.08; margin:0 0 30px; }
+.lh-hero p { font-size:clamp(1rem,1.5vw,1.25rem); line-height:1.65; color:#e0e2dd; margin:0 0 36px; max-width:46ch; }
+.lh-action { display:inline-flex; align-items:center; gap:36px; background:#eee9dc; color:#1d211d; padding:18px 24px; text-decoration:none; font-size:.9375rem; font-weight:600; border-radius:3px; }
+.lh-action:hover { background:#e5c47d; }
+.lh-hero-bottom { display:flex; justify-content:space-between; gap:20px; position:absolute; bottom:32px; left:8vw; right:8vw; padding-top:20px; border-top:1px solid #ffffff35; color:#d4d7d1; font-size:.8125rem; }
+.lh-hero-bottom a { display:flex; align-items:center; gap:10px; }
+.lh-story { padding:110px 8vw; background:#eeeadf; color:#232720; }
+.lh-story-intro { display:grid; grid-template-columns:1.2fr 1fr; gap:10vw; align-items:end; padding-bottom:70px; }
+.lunaris-home h2 { font-size:clamp(2.5rem,4.6vw,4.5rem); line-height:1.12; margin:0; }
+.lh-story p,.lh-path p { font-size:1rem; line-height:1.7; max-width:40ch; margin:16px 0 0; color:#60645a; }
+.lh-questions { display:grid; grid-template-columns:1fr 1fr; gap:8vw; }
+.lh-questions article { border-top:1px solid #23272040; padding-top:22px; }
+.lh-questions article>span { font-size:.8125rem; color:#60645a; }
+.lunaris-home h3 { font-size:clamp(1.5rem,2.5vw,2.25rem); line-height:1.25; margin:28px 0 0; letter-spacing:-.025em; }
+.lh-path { background:#151715; padding:110px 8vw; display:grid; grid-template-columns:1fr 1fr; gap:10vw; }
+.lh-path ol { list-style:none; padding:0; margin:0; }
+.lh-path li { display:flex; gap:28px; border-top:1px solid #ffffff30; padding:28px 0; }
+.lh-path li>span { font-size:.8125rem; color:#e5c47d; padding-top:6px; }
+.lh-path h3 { margin:0; font-size:1.5rem; }
+.lh-path p { color:#b8bdb2; margin:10px 0 0; }
+.lunaris-home .tsf { border-top:1px solid #ffffff30; }
+.lunaris-home .tsf h2,.lunaris-home .tsf h3 { font-family:'Luna Text',sans-serif; }
+.lunaris-home a:focus-visible { outline:2px solid #e5c47d; outline-offset:6px; }
+@media(max-width:650px) { .lh-header { padding:12px 6vw; } .lh-header nav { gap:18px; } .lh-header nav a:first-child { display:none; } .lh-hero { padding:150px 7vw 100px; } .lh-hero-copy { padding:30px 0 80px; } .lh-hero-bottom { left:7vw; right:7vw; font-size:.75rem; } .lh-hero-bottom>span { max-width:15ch; } .lh-story,.lh-path { padding:70px 7vw; } .lh-story-intro,.lh-path { grid-template-columns:1fr; gap:36px; } .lh-story-intro { padding-bottom:40px; } .lh-questions { grid-template-columns:1fr; gap:36px; } }
+/* Match the supplied printed mission pass with uniform, authentic paper grain */
+.lunaris-home { color:#f3e8cf; }
+.lunaris-home .home-video-shade { background:rgba(14,28,44,.8); }
+
+/* Cream card section (consistent fine paper grain) */
+.lunaris-home .lh-story {
+  position: relative;
+  isolation: isolate;
+  background-color: #e6dcc4;
+  color: #1c2738;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.45), inset 0 -1px 0 rgba(28,39,56,0.12);
+  overflow: hidden;
+}
+.lunaris-home .lh-story::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: url('/brand/paper-grain.png');
+  background-repeat: repeat;
+  background-size: 280px 280px;
+  opacity: 0.55;
+}
+.lunaris-home .lh-story > * {
+  position: relative;
+  z-index: 1;
+}
+.lunaris-home .lh-story p,
+.lunaris-home .lh-questions article>span {
+  color: #4d5660;
+}
+
+/* Midnight navy card section (consistent fine paper grain, same intensity) */
+.lunaris-home .lh-path {
+  position: relative;
+  isolation: isolate;
+  background-color: #1c2b3c;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), inset 0 -1px 0 rgba(0,0,0,0.4);
+  overflow: hidden;
+}
+.lunaris-home .lh-path::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: url('/brand/paper-grain.png');
+  background-repeat: repeat;
+  background-size: 280px 280px;
+  opacity: 0.55;
+}
+.lunaris-home .lh-path > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* Action badge / CTA button */
+.lunaris-home .lh-action {
+  position: relative;
+  isolation: isolate;
+  background: #e6dcc4;
+  color: #1c2738;
+  border-radius: 2px;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.25), inset 0 1px 0 rgba(255,255,255,0.6);
+  overflow: hidden;
+}
+.lunaris-home .lh-action::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: url('/brand/paper-grain.png');
+  background-repeat: repeat;
+  background-size: 280px 280px;
+  opacity: 0.55;
+}
+.lunaris-home .lh-action > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* Ticket Stub Footer tactile card textures (consistent paper grain, same intensity) */
+.lunaris-home .tsf {
+  position: relative;
+  isolation: isolate;
+}
+.lunaris-home .tsf::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: url('/brand/paper-grain.png');
+  background-repeat: repeat;
+  background-size: 280px 280px;
+  opacity: 0.55;
+  z-index: 0;
+}
+.lunaris-home .tsf-main::before,
+.lunaris-home .tsf-stub::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: url('/brand/paper-grain.png');
+  background-repeat: repeat;
+  background-size: 280px 280px;
+  opacity: 0.55;
+  z-index: 1;
+}
+.lunaris-home .tsf-main > * {
+  position: relative;
+  z-index: 2;
+}
+
+.lunaris-home .lh-hero-bottom,
+.lunaris-home .lh-questions article>span,
+.lunaris-home .lh-path li>span {
+  font-family: 'Courier New', monospace;
+}
+.lunaris-home .lh-questions article {
+  border-color: #1c273850;
+}

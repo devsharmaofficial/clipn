@@ -85,6 +85,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libsm6 \
     libxext6 \
     libxrender1 \
+    libnspr4 \
+    libnss3 \
+    libcups2 \
+    libatk-bridge2.0-0 \
+    libatk1.0-0 \
+    libxcomposite1 \
+    libxdamage1 \
+    libxfixes3 \
+    libxrandr2 \
+    libgbm1 \
+    libpango-1.0-0 \
+    libcairo2 \
+    libasound2 \
     git \
     fontconfig \
     fonts-liberation \
@@ -128,6 +141,10 @@ RUN pip install --upgrade --pre --no-cache-dir "yt-dlp[default]" bgutil-ytdlp-po
 
 # Copy application code
 COPY . .
+
+# Subtle's MIT-licensed Remotion caption renderer is bundled once in the
+# backend image and reused by the full local caption engine.
+RUN cd subtle/template && npm ci --no-audit --no-fund
 
 # Every ffmpeg the app starts goes through bin/ffmpeg, which caps its decoder
 # and filter threads (docs/architecture/jobs-and-deploys.md). Uncapped, each

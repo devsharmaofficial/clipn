@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Loader2 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import RemotionPreview from './RemotionPreview';
+import SubtleLivePreview from './SubtleLivePreview';
 import Modal from './ui/Modal';
 import SegmentedControl from './ui/SegmentedControl';
 
@@ -76,11 +77,27 @@ const POSITION_OPTIONS = [
     { value: 'bottom', label: 'bottom' },
 ];
 
+const SUBTLE_STYLES = [
+    'glide', 'glass', 'whisper', 'terminal', 'keyword', 'cover', 'outline',
+    'poster', 'rise', 'numeral', 'magazine', 'flip', 'cinema', 'split',
+    'accent', 'chip', 'title', 'hype', 'block', 'impact', 'bottom', 'stack',
+    'serif', 'shine', 'karaoke', 'sticker', 'ticket', 'highlighter', 'haiku',
+    'duo', 'editorial', 'newsroom', 'cards', 'punch', 'quiet', 'downbeat',
+    'billboard', 'chalkline', 'singalong',
+];
+
 // Ready-made caption looks burned server-side as karaoke ASS (word highlight):
 // dimmed base text + strong active word, optional glow/pop/box effect.
 const CAPTION_PRESETS = [
     // What every clip ships with (subtitles.AUTO_CAPTION_STYLE).
     { id: 'default', label: 'Default',  style: 'karaoke', effect: 'pop',       highlightColor: '#FFE500', baseOpacity: 1.0, uppercase: true,  fontName: 'Anton', borderWidth: 2, fontSize: 40 },
+    // Subtle-inspired looks: local, word-timed, and rendered by the same
+    // server path as the existing presets (no extra service or API key).
+    { id: 'subtle', label: 'Subtle', style: 'karaoke', effect: 'none', highlightColor: '#B8FF5A', baseOpacity: 0.78, uppercase: false, fontName: 'Montserrat ExtraBold', borderWidth: 1, shadow: 2, fontSize: 38 },
+    { id: 'glide', label: 'Glide', style: 'karaoke', effect: 'pop', highlightColor: '#F6F1E8', baseOpacity: 0.72, uppercase: false, fontName: 'Montserrat ExtraBold', borderWidth: 0, shadow: 2, fontSize: 38 },
+    { id: 'accent', label: 'Accent', style: 'karaoke', effect: 'pop', highlightColor: '#B8FF5A', baseOpacity: 0.86, uppercase: false, fontName: 'Montserrat ExtraBold', borderWidth: 2, shadow: 2, fontSize: 40 },
+    { id: 'glass', label: 'Glass', style: 'karaoke', effect: 'highlight', highlightColor: '#111111', baseOpacity: 1.0, uppercase: false, fontName: 'Montserrat ExtraBold', borderWidth: 1, bgColor: '#F4F0E8', bgOpacity: 0.88, fontSize: 36 },
+    { id: 'block', label: 'Block', style: 'karaoke', effect: 'box', highlightColor: '#FFB000', baseOpacity: 1.0, uppercase: true, fontName: 'Anton', borderWidth: 3, shadow: 2, fontSize: 42 },
     // Trending short-form looks (2026): word-by-word build-up, a box behind
     // the active word, one big word at a time, and the clean shadow-only look.
     { id: 'hormozi', label: 'Hormozi',  style: 'karaoke', effect: 'pop',       highlightColor: '#FFE500', baseOpacity: 1.0, uppercase: true,  fontName: 'Montserrat ExtraBold', borderWidth: 4, shadow: 2, reveal: true, fontSize: 44 },
@@ -139,10 +156,30 @@ export default function SubtitleModal({ isOpen, onClose, onGenerate, onApplyAll,
     const [shadow, setShadow] = useState(0);
     const [oneWord, setOneWord] = useState(false);
     const [activePreset, setActivePreset] = useState('default');
+    const [captionEngine, setCaptionEngine] = useState('ass');
+    const [subtleStyle, setSubtleStyle] = useState('glide');
+    const [subtleIndex, setSubtleIndex] = useState(() => Math.max(0, SUBTLE_STYLES.indexOf('glide')));
+    const [subtleAccent, setSubtleAccent] = useState('#FFE500');
+    const [subtleY, setSubtleY] = useState(66);
+    const [subtleScale, setSubtleScale] = useState(100);
+    const [subtleCase, setSubtleCase] = useState('lower');
+    const [subtleShadow, setSubtleShadow] = useState(true);
+    const [subtleHighlights, setSubtleHighlights] = useState(true);
 
     const setAnimation = (value) => {
         setAnimationState(value);
         if (style === 'karaoke') setEffect(ANIMATION_TO_EFFECT[value] || 'none');
+    };
+
+    const selectSubtleStyle = (name) => {
+        const next = SUBTLE_STYLES.indexOf(name);
+        setSubtleIndex(next < 0 ? 0 : next);
+        setSubtleStyle(name);
+        setCaptionEngine('subtle');
+    };
+    const stepSubtleStyle = (delta) => {
+        const next = (subtleIndex + delta + SUBTLE_STYLES.length) % SUBTLE_STYLES.length;
+        selectSubtleStyle(SUBTLE_STYLES[next]);
     };
 
     const applyPreset = (p) => {
@@ -155,7 +192,8 @@ export default function SubtitleModal({ isOpen, onClose, onGenerate, onApplyAll,
         setFontName(p.fontName);
         setBorderWidth(p.borderWidth);
         setFontColor('#FFFFFF');
-        setBgOpacity(0);
+        setBgColor(p.bgColor || '#000000');
+        setBgOpacity(p.bgOpacity ?? 0);
         setReveal(!!p.reveal);
         setShadow(p.shadow || 0);
         setOneWord(!!p.oneWord);
@@ -286,6 +324,19 @@ export default function SubtitleModal({ isOpen, onClose, onGenerate, onApplyAll,
                             <Loader2 size={16} className="animate-spin" />
                             <span className="text-sm lowercase">Loading preview...</span>
                         </div>
+                    ) : captionEngine === 'subtle' ? (
+                        <SubtleLivePreview
+                            videoUrl={videoUrl}
+                            words={captions.map((word) => ({ ...word, emphasis: /\d|\$|€|₹|%/.test(word.text) }))}
+                            durationSec={durationSec}
+                            styleName={subtleStyle}
+                            accent={subtleAccent}
+                            y={subtleY}
+                            scale={subtleScale}
+                            caseMode={subtleCase === 'mixed' ? 'sentence' : subtleCase}
+                            shadow={subtleShadow}
+                            highlights={subtleHighlights}
+                        />
                     ) : useRemotionPreview ? (
                         <RemotionPreview
                             videoUrl={videoUrl}
@@ -312,8 +363,30 @@ export default function SubtitleModal({ isOpen, onClose, onGenerate, onApplyAll,
                 {/* Right: Controls */}
                 <div className="w-full md:w-80 flex flex-col">
                     <div className="space-y-5 flex-1 overflow-y-auto custom-scrollbar pr-1">
-                        {/* Caption presets (server-side karaoke burn) */}
                         <div>
+                            <p className="eyebrow mb-2">Caption engine</p>
+                            <SegmentedControl value={captionEngine} onChange={setCaptionEngine}
+                                options={[{ value: 'ass', label: 'Standard' }, { value: 'subtle', label: 'Subtle full' }]} />
+                            {captionEngine === 'subtle' && (
+                                <>
+                                    <div className="mt-2 flex items-center gap-2">
+                                        <button type="button" aria-label="Previous style" onClick={() => stepSubtleStyle(-1)} className="btn-quiet px-3">‹</button>
+                                        <select value={subtleStyle} onChange={(e) => selectSubtleStyle(e.target.value)} className="input mt-0 w-full">
+                                    {SUBTLE_STYLES.map((name) => <option key={name} value={name}>{name}</option>)}
+                                        </select>
+                                        <button type="button" aria-label="Next style" onClick={() => stepSubtleStyle(1)} className="btn-quiet px-3">›</button>
+                                    </div>
+                                    <div className="mt-2 flex items-center justify-between"><span className="readout">NOW SHOWING {subtleIndex + 1} / {SUBTLE_STYLES.length}</span><span className="readout">--style {subtleStyle}</span></div>
+                                    <div className="mt-3 flex flex-wrap gap-2 items-center"><span className="readout">Accent</span>{['#FFE500','#FFFFFF','#FF4D7D','#7CFF6B','#86E4F0','#B49BFF','#FFB020'].map((c) => <button key={c} type="button" aria-label={`Accent ${c}`} onClick={() => setSubtleAccent(c)} className={`w-5 h-5 rounded-full border-2 ${subtleAccent === c ? 'border-white' : 'border-transparent'}`} style={{ background: c }} />)}<input type="color" value={subtleAccent} onChange={(e) => setSubtleAccent(e.target.value)} className="w-5 h-5 rounded-full" /></div>
+                                    <div className="mt-3 flex items-center justify-between"><span className="readout">Size {subtleScale}%</span><div className="flex gap-2"><button type="button" aria-label="Smaller" onClick={() => setSubtleScale((v) => Math.max(60, v - 10))} className="btn-quiet px-2">−</button><button type="button" aria-label="Bigger" onClick={() => setSubtleScale((v) => Math.min(180, v + 10))} className="btn-quiet px-2">+</button></div></div>
+                                    <div className="mt-3 grid grid-cols-3 gap-1"><button type="button" onClick={() => setSubtleCase('upper')} className={`btn-quiet text-xs ${subtleCase === 'upper' ? 'ring-1 ring-brass' : ''}`}>UPPER</button><button type="button" onClick={() => setSubtleCase('mixed')} className={`btn-quiet text-xs ${subtleCase === 'mixed' ? 'ring-1 ring-brass' : ''}`}>Aa</button><button type="button" onClick={() => setSubtleCase('lower')} className={`btn-quiet text-xs ${subtleCase === 'lower' ? 'ring-1 ring-brass' : ''}`}>lower</button></div>
+                                    <label className="block mt-3 readout">Position {subtleY}%<input type="range" min="0" max="100" value={subtleY} onChange={(e) => setSubtleY(Number(e.target.value))} className="w-full accent-[var(--color-accent)]" /></label>
+                                    <div className="mt-3 grid grid-cols-2 gap-2"><label className="readout flex justify-between">Shadow <input type="checkbox" checked={subtleShadow} onChange={(e) => setSubtleShadow(e.target.checked)} /></label><label className="readout flex justify-between">Highlights <input type="checkbox" checked={subtleHighlights} onChange={(e) => setSubtleHighlights(e.target.checked)} /></label></div>
+                                </>
+                            )}
+                        </div>
+                        {/* Caption presets (server-side karaoke burn) */}
+                        {captionEngine !== 'subtle' && <div>
                             <p className="eyebrow mb-2">Preset</p>
                             <div className="grid grid-cols-3 gap-1.5">
                                 {CAPTION_PRESETS.map((p) => (
@@ -356,8 +429,9 @@ export default function SubtitleModal({ isOpen, onClose, onGenerate, onApplyAll,
                                     </div>
                                 </div>
                             )}
-                        </div>
+                        </div>}
 
+                        {captionEngine !== 'subtle' && <>
                         {/* Position Selector */}
                         <div>
                             <p className="eyebrow mb-2">Position</p>
@@ -379,7 +453,6 @@ export default function SubtitleModal({ isOpen, onClose, onGenerate, onApplyAll,
                                 size="sm"
                             />
                         </div>
-
                         {style === 'karaoke' && (
                             <div className="space-y-3">
                                 <div className="flex items-center justify-between">
@@ -546,6 +619,7 @@ export default function SubtitleModal({ isOpen, onClose, onGenerate, onApplyAll,
                                 </div>
                             )}
                         </div>
+                        </>}
                     </div>
 
                     <div className="mt-5 shrink-0 space-y-2">
@@ -560,6 +634,10 @@ export default function SubtitleModal({ isOpen, onClose, onGenerate, onApplyAll,
                                 // Karaoke burn (server-side ASS render)
                                 style, effect, baseOpacity, uppercase, highlightColor,
                                 reveal: !oneWord && reveal, shadow, maxChars, maxDuration,
+                                captionEngine, subtleStyle,
+                                captionAccent: subtleAccent, captionY: subtleY,
+                                captionScale: subtleScale, captionCase: subtleCase,
+                                captionShadow: subtleShadow, captionHighlights: subtleHighlights,
                                 // Remotion data
                                 remotion: useRemotionPreview ? subtitleConfig : null,
                                 captions: textEdited ? captions : null,

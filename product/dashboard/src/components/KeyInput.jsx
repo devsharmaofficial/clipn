@@ -1,10 +1,23 @@
 import React, { useState, useEffect } from 'react';
 import { Key, Eye, EyeOff, Check } from 'lucide-react';
+import { getApiUrl } from '../config';
 
 export default function KeyInput({ onKeySet, savedKey }) {
     const [key, setKey] = useState(savedKey || '');
     const [isVisible, setIsVisible] = useState(false);
     const [isSaved, setIsSaved] = useState(!!savedKey);
+    const [modelKeySaved, setModelKeySaved] = useState(false);
+
+    useEffect(() => {
+        let active = true;
+        fetch(getApiUrl('/api/product/model'))
+            .then((response) => response.ok ? response.json() : null)
+            .then((model) => {
+                if (active && model?.mode === 'gemini' && model?.has_api_key) setModelKeySaved(true);
+            })
+            .catch(() => {});
+        return () => { active = false; };
+    }, []);
 
     useEffect(() => {
         if (savedKey) setKey(savedKey);
@@ -16,6 +29,16 @@ export default function KeyInput({ onKeySet, savedKey }) {
             setIsSaved(true);
         }
     };
+
+    if (modelKeySaved && !savedKey) return (
+        <div className="card p-4 sm:p-6 mb-8 animate-fade">
+            <div className="flex items-center gap-3">
+                <div className="p-2 bg-paper3 rounded-input text-ok"><Check size={18} /></div>
+                <div><h2 className="font-display lowercase text-lg text-ink">Gemini key already configured</h2>
+                    <p className="text-xs text-muted mt-1">Clipn will reuse the saved Model Settings key. You do not need to enter it again.</p></div>
+            </div>
+        </div>
+    );
 
     return (
         <div className="card p-4 sm:p-6 mb-8 animate-fade">

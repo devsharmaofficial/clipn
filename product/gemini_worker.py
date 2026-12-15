@@ -424,6 +424,16 @@ def _parse_json_response_text(text: str) -> dict:
             return json.loads(parse_candidate)
         except json.JSONDecodeError as e:
             last_error = e
+    # Some local instruct models emit a Python-style dict with single quotes
+    # despite the JSON-only instruction. literal_eval accepts only literals
+    # (no code execution); validate the returned shape at the caller as usual.
+    try:
+        import ast
+        parsed = ast.literal_eval(candidate)
+        if isinstance(parsed, dict):
+            return parsed
+    except (SyntaxError, ValueError, TypeError):
+        pass
     raise ValueError(f"Failed to parse Gemini JSON response: {last_error}")
 
 

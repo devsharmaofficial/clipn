@@ -5,6 +5,7 @@ import { platformOptions, defaultPlatformFlags, flagsFromList } from '../lib/soc
 import Modal from './ui/Modal';
 import SegmentedControl from './ui/SegmentedControl';
 import TikTokDraftNotice from './TikTokDraftNotice';
+import { getApiUrl } from '../config';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -63,10 +64,13 @@ function formatDate(date) {
 function detectTimezone() {
     try {
         const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        // Some browsers report UTC even though the user's local workspace is India.
+        // Keep the chosen clock time aligned with Postiz's local calendar display.
+        if (tz === 'UTC' || tz === 'Etc/UTC') return 'Asia/Kolkata';
         if (TIMEZONES.find(t => t.value === tz)) return tz;
-        return 'UTC';
+        return 'Asia/Kolkata';
     } catch {
-        return 'UTC';
+        return 'Asia/Kolkata';
     }
 }
 
@@ -89,6 +93,9 @@ export default function ScheduleWeekModal({ isOpen, onClose, clips, jobId, uploa
     const [scheduling, setScheduling] = useState(false);
     const [progress, setProgress] = useState({ current: 0, total: 0, results: [] });
     const [done, setDone] = useState(false);
+    const [postizConfigured, setPostizConfigured] = useState(false);
+    const [postizChannels, setPostizChannels] = useState([]);
+    const [channelError, setChannelError] = useState('');
 
     // Reset state when modal reopens
     const prevOpen = React.useRef(false);
@@ -101,15 +108,35 @@ export default function ScheduleWeekModal({ isOpen, onClose, clips, jobId, uploa
         prevOpen.current = isOpen;
     }, [isOpen]);
 
+    React.useEffect(() => {
+        if (!isOpen) return;
+        fetch(getApiUrl('/api/product/postiz'))
+            .then((response) => response.ok ? response.json() : null)
+            .then(async (data) => {
+                const configured = Boolean(data?.has_api_key);
+                setPostizConfigured(configured);
+                if (!configured) return;
+                const response = await fetch(getApiUrl('/api/product/postiz/integrations'));
+                const list = await response.json();
+                if (!response.ok) throw new Error(list.detail || 'Could not load publishing channels');
+                const available = (list.integrations || []).filter((channel) => !channel.disabled).map((channel) => channel.platform);
+                setPostizChannels(available);
+                setChannelError('');
+                setPlatforms((current) => Object.fromEntries(Object.keys(current).map((platform) => [platform, available.includes(platform)])));
+            })
+            .catch((error) => { setPostizChannels([]); setChannelError(error.message); });
+    }, [isOpen]);
+
     if (!isOpen) return null;
 
     const selectedPlatforms = Object.keys(platforms).filter(k => platforms[k]);
 
     // Managed (cloud plan/trial) users post with the server-side key — no BYOK needed
     const canPost = isManaged || (uploadPostKey && uploadUserId);
+    const useClipnPosts = !canPost && postizConfigured;
 
     const handleScheduleAll = async () => {
-        if (!canPost) return;
+        if (!canPost && !useClipnPosts) return;
         if (selectedPlatforms.length === 0) return;
 
         setScheduling(true);
@@ -125,6 +152,31 @@ export default function ScheduleWeekModal({ isOpen, onClose, clips, jobId, uploa
             // Upload-Post accepts this + timezone IANA parameter
             const pad = (n) => String(n).padStart(2, '0');
             const scheduledDate = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${time}:00`;
+
+            if (useClipnPosts) {
+                try {
+                    const res = await apiFetch('/api/product/schedules/postiz', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            job_id: jobId,
+                            clip_index: index,
+                            title: clip.video_title_for_youtube_short || 'Viral Short',
+                            platforms: selectedPlatforms,
+                            scheduled_at: new Date(`${scheduledDate}${timezone === 'UTC' ? '+00:00' : timezone === 'Asia/Kolkata' ? '+05:30' : 'Z'}`).toISOString(),
+                            provider: 'postiz',
+                            client_request_id: crypto.randomUUID()
+                        })
+                    });
+                    const outcome = await res.json();
+                    if (!res.ok || outcome.status !== 'succeeded') throw new Error(outcome.message || outcome.detail || 'Postiz did not confirm the scheduled post');
+                    results.push({ index: i, success: true });
+                } catch (e) {
+                    results.push({ index: i, success: false, error: e.message });
+                }
+                setProgress({ current: i + 1, total, results: [...results] });
+                continue;
+            }
 
             const payload = {
                 job_id: jobId,
@@ -186,7 +238,7 @@ export default function ScheduleWeekModal({ isOpen, onClose, clips, jobId, uploa
             {!done ? (
                 <button
                     onClick={handleScheduleAll}
-                    disabled={scheduling || !canPost || selectedPlatforms.length === 0}
+                    disabled={scheduling || (!canPost && !useClipnPosts) || selectedPlatforms.length === 0}
                     className="btn-primary flex-1"
                 >
                     {scheduling ? (
@@ -203,7 +255,7 @@ export default function ScheduleWeekModal({ isOpen, onClose, clips, jobId, uploa
                 </button>
             ) : (
                 <a
-                    href="https://app.upload-post.com/calendar"
+                    href="http://localhost:4007/auth"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="btn-primary flex-1 no-underline"
@@ -226,12 +278,13 @@ export default function ScheduleWeekModal({ isOpen, onClose, clips, jobId, uploa
         >
             <p className="readout mb-4">{clips?.length || 0} CLIPS · 1/DAY</p>
 
-            {!canPost && (
+            {!canPost && !useClipnPosts && (
                 <div className="mb-4 p-3 bg-warn/10 text-warn text-xs rounded-input flex items-start gap-2">
                     <AlertCircle size={14} className="mt-0.5 shrink-0" />
-                    <div>Set your Upload-Post API key in Settings first.</div>
+                    <div>Connect your publishing account in Clipn Posts before scheduling.</div>
                 </div>
             )}
+            {useClipnPosts && !selectedPlatforms.length && <div className="mb-4 p-3 bg-warn/10 text-warn text-xs rounded-input">{channelError || 'No connected publishing channels. Connect a channel in Clipn Posts first.'}</div>}
 
             {/* Time + Timezone */}
             <div className="mb-5 grid grid-cols-2 gap-3">

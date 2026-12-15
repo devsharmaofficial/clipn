@@ -30,6 +30,20 @@ def test_history_survives_new_workspace_and_uses_edited_file(library):
     assert client.get('/api/projects').json()['projects'][0]['clip_count'] == 1
 
 
+def test_source_and_draft_survive_reopen(library):
+    workspace, client = library
+    metadata = workspace.root / 'job-1' / 'source_metadata.json'
+    metadata.write_text(json.dumps({'source_video': 'original-video.mp4'}))
+    info = client.get('/api/projects/job-1/info').json()
+    assert info['source'] == {'kind': 'file', 'label': 'original-video.mp4'}
+    assert client.put('/api/projects/job-1/draft').status_code == 200
+    restarted = LocalWorkspace(workspace.root, workspace.read_result)
+    assert restarted.inventory()[0][0]['draft'] is True
+    assert restarted.inventory()[0][0]['source'] == info['source']
+    restarted.mark_draft('job-1', False)
+    assert client.get('/api/projects/job-1/info').json()['draft'] is False
+
+
 def test_invalid_update_does_not_replace_saved_state(library):
     workspace, client = library
     payload = {"clips": [{"index": 0, "server_file": "clip.mp4"}]}

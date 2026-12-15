@@ -42,9 +42,13 @@ from jsonfile import write_json_atomic
 
 load_dotenv()
 
-# Constants
-UPLOAD_DIR = "uploads"
-OUTPUT_DIR = "output"
+# Constants: resolve storage next to this module, never from the process cwd.
+# The production image starts the API from the bundled Subtle directory, while
+# the mounted media volume is /app/output; relative paths made subtitle edits
+# look under /app/subtle/output and caused the apply request to fail.
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+UPLOAD_DIR = os.path.join(APP_DIR, "uploads")
+OUTPUT_DIR = os.path.join(APP_DIR, "output")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
@@ -109,6 +113,7 @@ CHILD_ENV_DENYLIST = frozenset({
     "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
     "OPENPANEL_CLIENT_SECRET", "ELEVENLABS_API_KEY",
     "REMOTE_WORKER_TOKEN",
+    "DODO_PAYMENTS_API_KEY", "DODO_PAYMENTS_WEBHOOK_KEY", "DODO_PAYMENTS_WEBHOOK_SECRET", "DODO_ULTRA_PRODUCT_ID",
 })
 
 
@@ -1548,6 +1553,13 @@ def _canonical_clip_file(output_dir, base_name, index):
     except Exception:
         derived = []
     if not derived:
+        # A worker can finish the encode into its temporary name and be
+        # interrupted before the final rename. Those files are still valid
+        # videos and must remain playable/downloadable after recovery.
+        temporary = (glob.glob(os.path.join(output_dir, f"temp_{base_name}_clip_{index + 1}.mp4"))
+                     + glob.glob(os.path.join(output_dir, f"temp_{base_name}_clip_{index + 1}_nosubs.mp4")))
+        if temporary:
+            return os.path.basename(max(temporary, key=os.path.getmtime))
         return clean
     # Highest timestamp wins — that's the most recent styling.
     return os.path.basename(max(derived, key=os.path.getmtime))
@@ -1779,7 +1791,9 @@ CAPTION_STYLE_FIELDS = (
     "style", "position", "font_size", "font_name", "font_color",
     "border_color", "border_width", "bg_color", "bg_opacity",
     "highlight_color", "effect", "base_opacity", "uppercase", "reveal",
-    "shadow", "max_chars", "max_duration")
+    "shadow", "max_chars", "max_duration", "caption_engine", "subtle_style",
+    "caption_accent", "caption_y", "caption_placement", "caption_behind",
+    "caption_scale", "caption_case", "caption_shadow", "caption_highlights")
 
 
 def _words_transcript(words, language="en"):
@@ -1804,6 +1818,17 @@ def _burn_caption_style(video_path, out_path, sub_path, transcript, start, end,
     ``video_path``. Returns False when no words fall in the range."""
     s = {k: SubtitleRequest.model_fields[k].default for k in CAPTION_STYLE_FIELDS}
     s.update({k: v for k, v in (style or {}).items() if k in s})
+    if s.get("caption_engine") == "subtle":
+        import subtle_adapter
+        return subtle_adapter.render(
+            video_path, transcript, out_path,
+            style=s.get("subtle_style") or "glide",
+            clip_start=start, clip_end=end,
+            accent=s.get("caption_accent"), y=s.get("caption_y"),
+            placement=s.get("caption_placement") or "off",
+            behind=s.get("caption_behind") or "auto",
+            scale=s.get("caption_scale"), case=s.get("caption_case"),
+            shadow=s.get("caption_shadow"), highlights=s.get("caption_highlights"))
     max_chars = (max(1, min(40, int(s["max_chars"])))
                  if s["max_chars"] is not None else None)
     max_duration = (max(0.5, min(5.0, float(s["max_duration"])))
@@ -1888,6 +1913,8 @@ def _recover_jobs_from_disk():
         return
     for job_id in entries:
         job_path = os.path.join(OUTPUT_DIR, job_id)
+        if _job_cancelled(job_id):
+            continue
         if not os.path.isdir(job_path) or job_id in jobs:
             continue
         if os.path.isfile(os.path.join(job_path, _RESUME_FILE)):
@@ -1999,6 +2026,15 @@ _stopping = False                    # SIGTERM received: report not-ready so the
                                      # proxy stops routing here before the
                                      # listening socket closes
 _running_jobs: set = set()           # job ids with a live subprocess here
+_cancelled_jobs: set = set()
+
+
+def _cancel_marker(job_id):
+    return os.path.join(OUTPUT_DIR, job_id, ".cancelled")
+
+
+def _job_cancelled(job_id):
+    return job_id in _cancelled_jobs or os.path.exists(_cancel_marker(job_id))
 
 
 # --- Remote CPU worker (remote_worker.py, worker.py) -------------------------
@@ -2436,6 +2472,8 @@ def _manifest_reservation_ids() -> set:
     """Reservation ids of every resume manifest on disk, read-only."""
     out = set()
     for job_id in _manifest_names():
+        if _job_cancelled(job_id):
+            continue
         try:
             with open(_manifest_path(job_id)) as f:
                 m = json.load(f)
@@ -2455,6 +2493,8 @@ def _resume_candidates(held: set, now: float):
     keep_reservations: set = set()
     picked = []
     for job_id in _manifest_names():
+        if _job_cancelled(job_id):
+            continue
         manifest_path = _manifest_path(job_id)
         # A manifest outlives only an interrupted run (the job wrapper drops it
         # at every terminal state), so a metadata file next to it means the job
@@ -2640,6 +2680,16 @@ async def _resume_interrupted_jobs_async() -> set:
     keep, picked = await asyncio.to_thread(_resume_candidates, set(jobs), time.time())
     _register_resumed(picked)
     _start_pending_deliveries()
+    # A cancelled job can outlive the process that accepted Stop. Once its
+    # heartbeat is stale, release its reservation and finish the deletion.
+    for job_id in _manifest_names():
+        if not _job_cancelled(job_id) or job_id in _running_jobs or job_id in _admitting:
+            continue
+        manifest = _read_manifest(job_id) or {}
+        heartbeat = float(manifest.get('heartbeat') or 0)
+        if heartbeat and time.time() - heartbeat < HEARTBEAT_STALE_AFTER:
+            continue
+        await _finish_queued_cancel(job_id)
     return keep
 
 
@@ -3276,6 +3326,10 @@ async def process_queue():
             # Wait for a job (priority, seq, job_id) — lowest priority first.
             _priority, _seq, job_id = await job_queue.get()
             _queue_changed()
+            if _job_cancelled(job_id):
+                job_queue.task_done()
+                await _finish_queued_cancel(job_id)
+                continue
 
             if _draining:
                 # Leave it on disk for the next instance (manifest, no heartbeat).
@@ -3286,6 +3340,12 @@ async def process_queue():
             # Acquire semaphore slot (waits if max jobs are running)
             _admitting.add(job_id)
             await concurrency_semaphore.acquire()
+            if _job_cancelled(job_id):
+                _admitting.discard(job_id)
+                concurrency_semaphore.release()
+                job_queue.task_done()
+                await _finish_queued_cancel(job_id)
+                continue
             if _draining:
                 _admitting.discard(job_id)
                 concurrency_semaphore.release()
@@ -3295,6 +3355,11 @@ async def process_queue():
             # The old container may still be draining its jobs on this GPU.
             await _wait_for_shared_gpu()
             _admitting.discard(job_id)
+            if _job_cancelled(job_id):
+                concurrency_semaphore.release()
+                job_queue.task_done()
+                await _finish_queued_cancel(job_id)
+                continue
             if _draining:
                 concurrency_semaphore.release()
                 job_queue.task_done()
@@ -3413,6 +3478,16 @@ async def run_job_wrapper(job_id):
     except Exception as e:
          print(f"❌ Job wrapper error {job_id}: {e}")
     finally:
+        if _job_cancelled(job_id):
+            _release_slot(job_id)
+            if job is not None:
+                job['status'] = 'cancelled'
+                await _settle_reservation(job_id, job)
+            _clear_resume_manifest(job_id)
+            await asyncio.to_thread(_purge_cancelled_job, job_id)
+            jobs.pop(job_id, None)
+            _cancelled_jobs.discard(job_id)
+            return
         if interrupted or (_stopping and job and job.get('status') != 'completed'):
             _release_slot(job_id)
             print(f"♻️ Server stopping: leaving {job_id} for the next instance.")
@@ -4462,10 +4537,12 @@ import product_scheduler as _product_scheduler
 import product_social_settings as _product_social_settings
 import postiz_settings as _product_postiz_settings
 import local_autopilot as _product_local_autopilot_module
+import dodo_payments as _product_dodo_payments
 _product_model_settings.initialize()
 app.include_router(_product_model_settings.router)
 app.include_router(_product_social_settings.router)
 app.include_router(_product_postiz_settings.router)
+app.include_router(_product_dodo_payments.router)
 def _scheduled_clip_path(job_id, clip_index):
     result = _local_workspace.result(job_id)
     if clip_index >= len(result.get("clips", [])):
@@ -4479,11 +4556,8 @@ def _scheduled_clip_path(job_id, clip_index):
 
 _product_post_scheduler = _product_scheduler.LocalScheduler(
     os.path.join(OUTPUT_DIR, ".product", "schedules.sqlite3"), _scheduled_clip_path,
-    adapter=_product_scheduler.UploadPostAdapter(_product_social_settings.credentials),
-    adapters={
-        "upload-post": _product_scheduler.UploadPostAdapter(_product_social_settings.credentials),
-        "postiz": _product_scheduler.PostizAdapter(),
-    })
+    adapter=_product_scheduler.PostizAdapter(),
+    adapters={"postiz": _product_scheduler.PostizAdapter()})
 app.include_router(_product_scheduler.create_router(_product_post_scheduler))
 _product_autopilot = _product_local_autopilot_module.LocalAutopilot(
     os.path.join(OUTPUT_DIR, ".product", "autopilot.sqlite3"),
@@ -4495,10 +4569,12 @@ app.include_router(_product_local_autopilot_module.create_router(_product_autopi
 async def local_browser_write_guard(request: Request, call_next):
     """Reject cross-origin writes to the loopback single-user product API."""
     if not BILLING_ENABLED and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-        try:
-            _product_model_settings.require_local_request(request)
-        except HTTPException as error:
-            return JSONResponse(status_code=error.status_code, content={"detail": error.detail})
+        # Dodo webhooks arrive externally and verify Standard Webhooks HMAC signatures.
+        if request.url.path != _product_dodo_payments.WEBHOOK_PATH:
+            try:
+                _product_model_settings.require_local_request(request)
+            except HTTPException as error:
+                return JSONResponse(status_code=error.status_code, content={"detail": error.detail})
     return await call_next(request)
 
 
@@ -5204,6 +5280,7 @@ def _finish_job(job_id, returncode, output_dir):
                     jobs[job_id]['logs'].append(
                         f"⚠️ {missing} of {len(clips)} clips failed to render.")
                 jobs[job_id]['result'] = {'clips': rendered, 'cost_analysis': cost_analysis}
+                _remove_downloaded_source(output_dir, data)
         else:
             jobs[job_id]['status'] = 'failed'
             jobs[job_id]['logs'].append("No metadata file generated.")
@@ -5221,6 +5298,26 @@ def _finish_job(job_id, returncode, output_dir):
             jobs[job_id]['logs'].append(_scrub_secrets(f"Process failed with exit code {returncode}"))
 
 
+def _remove_downloaded_source(output_dir, metadata):
+    """Remove a URL-downloaded source after clips are safely rendered.
+
+    Generated clips and metadata stay in the project directory. Uploaded files
+    are not touched; only the source named by the downloader metadata is
+    removed, so long YouTube downloads do not consume the local disk after a
+    successful job.
+    """
+    name = metadata.get('source_video') if isinstance(metadata, dict) else None
+    if not name:
+        return
+    source = os.path.join(output_dir, os.path.basename(name))
+    try:
+        if os.path.isfile(source) and not os.path.islink(source):
+            os.remove(source)
+            print(f"🧹 Removed downloaded source after rendering: {os.path.basename(source)}")
+    except OSError as exc:
+        print(f"⚠️ Could not remove downloaded source: {exc}")
+
+
 async def _run_main(job_id, cmd, env, tick=None):
     """Run a main.py command of ``job_id`` to its end and return its exit
     code: output lines into the job's log, the manifest heartbeated, ``tick``
@@ -5232,6 +5329,13 @@ async def _run_main(job_id, cmd, env, tick=None):
     # cheap vfork, and that fork stalled every request for a few hundred ms
     # per job start. The niceness comes from nice(1), which execs the job in
     # place (same pid, so kill() still reaches main.py).
+    # Keep Clipn's API/UI integration outside the original clipping engine.
+    # Apply at launch so recovered jobs use the same engine as new jobs.
+    engine = os.environ.get("CLIPN_ENGINE_SCRIPT", "").strip()
+    if engine:
+        if not os.path.isfile(engine):
+            raise RuntimeError(f"OpenShorts engine is missing: {engine}")
+        cmd = [engine if arg == "main.py" else arg for arg in cmd]
     nice = _job_nice()
     launch = (["nice", "-n", str(nice), *cmd]
               if nice and shutil.which("nice") else list(cmd))
@@ -5251,6 +5355,10 @@ async def _run_main(job_id, cmd, env, tick=None):
 
     last_heartbeat = time.time()
     while process.poll() is None:
+        if _job_cancelled(job_id):
+            process.kill()
+            await asyncio.to_thread(process.wait)
+            break
         try:
             await asyncio.sleep(2)
         except asyncio.CancelledError:
@@ -5427,6 +5535,8 @@ async def _run_job_remote(job_id, job_data):
         returncode = None
         while returncode is None:
             await asyncio.sleep(2)
+            if _job_cancelled(job_id):
+                return
             if time.time() - last_heartbeat >= HEARTBEAT_EVERY:
                 _touch_manifest(job_id)
                 last_heartbeat = time.time()
@@ -5786,6 +5896,7 @@ async def get_config(response: Response):
         # Self-host only: tells the dashboard the Gemini key is optional
         # because the moment picker runs on an OpenAI-compatible server.
         "localLlm": None if BILLING_ENABLED else llm_backend.describe(),
+        "dodoTestModeEnabled": True,
     }
 
 async def _probe_youtube_quality(url: str) -> dict:
@@ -5814,6 +5925,36 @@ async def _probe_youtube_quality(url: str) -> dict:
 
     loop = asyncio.get_event_loop()
     return await loop.run_in_executor(None, _run)
+
+
+@app.post("/api/tools/youtube-quality")
+async def youtube_quality(payload: dict):
+    """Inspect one YouTube URL and list video heights available to yt-dlp."""
+    url = str(payload.get("url") or "").strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="Paste a YouTube video link first.")
+    await _validate_source_url(url)
+    probe = await _probe_youtube_quality(url)
+    # Probe output is produced by a separate process and may contain missing or
+    # non-numeric values after a downloader/library change. Ignore those values
+    # instead of turning a quality check into an HTTP 500.
+    heights = set()
+    for raw_height in probe.get("available_heights", []) or []:
+        try:
+            height = int(raw_height)
+        except (TypeError, ValueError):
+            continue
+        if height > 0:
+            heights.add(height)
+    heights = sorted(heights, reverse=True)
+    try:
+        maximum = int(probe.get("max_height") or (heights[0] if heights else 0))
+    except (TypeError, ValueError):
+        maximum = heights[0] if heights else 0
+    if maximum and maximum not in heights:
+        heights.insert(0, maximum)
+    return {"available_heights": heights, "max_height": maximum,
+            "duration": int(probe.get("duration") or 0) if str(probe.get("duration") or "0").isdigit() else 0}
 
 
 async def _validate_source_url(url: str):
@@ -6111,6 +6252,86 @@ class EstimateRequest(BaseModel):
     seconds: Optional[float] = None  # a local file: the browser read its duration
 
 
+def _parse_supplied_transcript(raw: str) -> dict:
+    """Convert SRT/VTT, bracket timestamps, and YouTube transcript text."""
+    raw = (raw or '').replace('\r\n', '\n').replace('\r', '\n').strip()
+    if not raw:
+        raise HTTPException(400, "The supplied transcript is empty.")
+    segments = []
+    time_re = re.compile(r'(?:\d{1,2}:)?\d{1,2}:\d{2}(?:[,.]\d{1,3})?\s*[-–—]+>\s*(?:\d{1,2}:)?\d{1,2}:\d{2}(?:[,.]\d{1,3})?')
+    line_re = re.compile(r'^\s*\[?((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[,.]\d{1,3})?)\]?\s+(.*)$')
+    youtube_re = re.compile(r'^\s*(\d+):(\d+)\s*(?:seconds?\s*)?(.*)$', re.IGNORECASE)
+
+    def seconds(value):
+        value = value.strip().replace(',', '.')
+        parts = value.split(':')
+        if len(parts) == 2: parts = ['0', *parts]
+        if len(parts) != 3: raise ValueError
+        return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+
+    def youtube_seconds(minutes, tail):
+        """Parse YouTube's compact M:SS, M:SSss and M:MMM seconds markers."""
+        digits = tail.strip()
+        if len(digits) <= 2:
+            return int(minutes) * 60 + int(digits or 0)
+        # YouTube clipboard exports can concatenate centiseconds after SS:
+        # 0:066 => 0.66s, 0:1818 => 18.18s, 0:2626 => 26.26s.
+        whole = digits[:2]
+        fraction = digits[2:]
+        return int(minutes) * 60 + int(whole) + float(f'0.{fraction}')
+
+    def add_segment(start, end, text):
+        text = re.sub(r'\s+', ' ', text or '').strip()
+        if not text or end <= start:
+            return
+        words = [{'word': word, 'start': start, 'end': end} for word in text.split()]
+        segments.append({'start': start, 'end': end, 'text': text, 'words': words})
+
+    # YouTube's copied transcript is often one timestamped line per cue, but
+    # some browsers paste several cues without line breaks. Split both cases.
+    youtube_lines = []
+    for line in raw.split('\n'):
+        line = line.strip()
+        if not line:
+            continue
+        matches = list(re.finditer(r'(?<!\d)(\d+):(\d+)(?:\s*seconds?)?', line, re.IGNORECASE))
+        if len(matches) > 1:
+            for index, match in enumerate(matches):
+                text_end = matches[index + 1].start() if index + 1 < len(matches) else len(line)
+                youtube_lines.append((match.group(1), match.group(2), line[match.end():text_end]))
+        else:
+            match = youtube_re.match(line)
+            if match:
+                youtube_lines.append((match.group(1), match.group(2), match.group(3)))
+    if youtube_lines:
+        starts = [youtube_seconds(minutes, tail) for minutes, tail, _ in youtube_lines]
+        for index, start in enumerate(starts):
+            end = starts[index + 1] if index + 1 < len(starts) else start + 2.0
+            add_segment(start, end, youtube_lines[index][2])
+
+    blocks = re.split(r'\n\s*\n', raw)
+    for block in blocks:
+        lines = [x.strip() for x in block.split('\n') if x.strip()]
+        if not lines: continue
+        timing = next((i for i, line in enumerate(lines) if '-->' in line), None)
+        if timing is not None:
+            pair = time_re.search(lines[timing])
+            if not pair: continue
+            left, right = [x.strip() for x in lines[timing].split('-->', 1)]
+            text = ' '.join(lines[timing + 1:]).strip()
+        else:
+            match = line_re.match(lines[0])
+            if not match: continue
+            left, right, text = match.group(1), None, ' '.join([match.group(2), *lines[1:]])
+        try:
+            start = seconds(left); end = seconds(right) if right else start + 2.0
+        except (ValueError, IndexError): continue
+        add_segment(start, end, text)
+    if not segments:
+        raise HTTPException(400, "Could not find timestamped transcript lines. Use SRT, VTT, or [00:12.500] text.")
+    return {'language': 'en', 'segments': segments}
+
+
 
 # The cost line under the link box waits at most this long for the probe.
 ESTIMATE_PROBE_TIMEOUT = _int_env("ESTIMATE_PROBE_TIMEOUT", 20)
@@ -6175,6 +6396,7 @@ async def process_endpoint(
     output_format: Optional[str] = Form(None),
     layouts: Optional[str] = Form(None),
     force_low_quality: Optional[str] = Form(None),
+    source_quality: Optional[str] = Form(None),
     webhook_url: Optional[str] = Form(None),
     webhook_secret: Optional[str] = Form(None),
     target_clips: Optional[str] = Form(None),
@@ -6188,6 +6410,7 @@ async def process_endpoint(
     max_minutes: Optional[str] = Form(None),
     source_start: Optional[str] = Form(None),
     source_end: Optional[str] = Form(None),
+    transcript_text: Optional[str] = Form(None),
 ):
     api_key = await resolve_gemini(request)
     if not api_key and not (llm_backend.active() and not BILLING_ENABLED):
@@ -6207,6 +6430,7 @@ async def process_endpoint(
         url = body.get("url")
         ack_flag = bool(body.get("acknowledged"))
         force_low = bool(body.get("force_low_quality"))
+        source_quality = body.get("source_quality")
         output_format = body.get("output_format")
         layouts = body.get("layouts")
         webhook_url = body.get("webhook_url")
@@ -6222,10 +6446,23 @@ async def process_endpoint(
         max_minutes = body.get("max_minutes")
         source_start = body.get("source_start")
         source_end = body.get("source_end")
+        transcript_text = body.get("transcript_text")
 
     # Normalize output format (auto = keep pipeline default).
     if output_format not in ("vertical", "horizontal", "square"):
         output_format = "auto"
+
+    # Source resolution is a YouTube download preference, not an output
+    # resize. Validate it strictly; uploads retain their original dimensions.
+    if source_quality not in (None, "", "max"):
+        try:
+            source_quality = int(source_quality)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="source_quality must be a listed video height")
+        if source_quality < 144 or source_quality > 8640:
+            raise HTTPException(status_code=400, detail="source_quality must be between 144 and 8640")
+    else:
+        source_quality = 8640
 
     # Accepts a JSON list or a comma-separated form field.
     if isinstance(layouts, str):
@@ -6295,6 +6532,16 @@ async def process_endpoint(
     job_output_dir = os.path.join(OUTPUT_DIR, job_id)
     _begin_job_dir(job_id)  # the sweeps keep its dir and source until it is in `jobs`
     os.makedirs(job_output_dir, exist_ok=True)
+    if url:
+        project_source = {"kind": "link", "label": str(url)[:1000]}
+    elif file:
+        project_source = {"kind": "file", "label": os.path.basename(file.filename or "Video upload")[:255]}
+    elif upload_slot:
+        project_source = {"kind": "file", "label": os.path.basename(upload_slot['filename'])[:255]}
+    else:
+        project_source = {"kind": "file", "label": os.path.basename(thumb_session['video_path'])[:255]}
+    write_json_atomic(os.path.join(job_output_dir, ".project-info.json"),
+                      {"source": project_source, "draft": False})
 
     # Prepare Command
     # sys.executable, not "python": bare "python" resolves against PATH, which
@@ -6379,6 +6626,7 @@ async def process_endpoint(
         # re-render path cuts new segments from it, and it ages out with the
         # rest of the job (retention window + OUTPUT_MAX_GB cap) either way.
         cmd.extend(["-u", url, "--keep-original"])
+        env["SOURCE_QUALITY"] = str(source_quality)
     elif thumb_session:
         # Hardlink (or copy) the session's video under the job's name so source
         # lookup, the clip editor and the preview treat it exactly like a normal
@@ -6441,6 +6689,15 @@ async def process_endpoint(
             _reject_short_source(upload_duration)
 
         cmd.extend(["-i", input_path])
+
+    # A user-supplied timed transcript avoids the expensive Whisper pass.
+    if transcript_text and transcript_text.strip():
+        supplied = _parse_supplied_transcript(transcript_text)
+        transcript_path = os.path.join(job_output_dir, "source_transcript.json")
+        with open(transcript_path, "w", encoding="utf-8") as handle:
+            json.dump(supplied, handle)
+        cmd.extend(["--transcript", transcript_path])
+        print(f"[transcript] job={job_id} using supplied timed transcript ({len(supplied['segments'])} segments)")
 
     cmd.extend(["-o", job_output_dir])
     if output_format and output_format != "auto":
@@ -6582,6 +6839,8 @@ def _job_view_from_disk(job_id):
     job_path = os.path.join(OUTPUT_DIR, job_id)
     if not os.path.isdir(job_path):
         return None
+    if _job_cancelled(job_id):
+        return None
     m = _read_manifest(job_id)
     if m is None and os.path.exists(os.path.join(job_path, _EXPIRED_MARKER)):
         owner = None
@@ -6609,6 +6868,7 @@ def _job_view_from_disk(job_id):
         'status': 'processing' if alive or m.get("stage") == "delivering" else 'queued',
         'logs': _TimedLog(["♻️ The server was updated; your video continues on the new instance."]),
         'user_id': (int(owner) if isinstance(owner, str) and owner.isdigit() else owner),
+        'reservation_id': m.get('reservation_id'),
         'result': None,
     }
 
@@ -6816,6 +7076,59 @@ async def _status_from_snapshot(request, snap, queue):
         "queue": queue if status == 'queued' else None,
         "partial": snap.get("partial"),
     }
+
+
+def _purge_cancelled_job(job_id):
+    """Remove local source and unfinished output after its worker has stopped."""
+    for path in glob.glob(os.path.join(UPLOAD_DIR, f"{glob.escape(job_id)}_*")):
+        _remove_quietly(path)
+    shutil.rmtree(os.path.join(OUTPUT_DIR, job_id), ignore_errors=True)
+
+
+async def _finish_queued_cancel(job_id):
+    job = jobs.get(job_id)
+    if job is None:
+        job = {'status': 'cancelled', 'reservation_id': (_read_manifest(job_id) or {}).get('reservation_id')}
+    if job:
+        job['status'] = 'cancelled'
+        await _settle_reservation(job_id, job)
+    _clear_resume_manifest(job_id)
+    await asyncio.to_thread(_purge_cancelled_job, job_id)
+    jobs.pop(job_id, None)
+    _cancelled_jobs.discard(job_id)
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str, request: Request):
+    if not _JOB_ID_RE.match(job_id or ""):
+        raise HTTPException(status_code=404, detail="Job not found")
+    job = jobs.get(job_id) or _job_view_from_disk(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    await _assert_job_owner(request, job)
+    if job.get('status') not in ('queued', 'processing') or job_id in _delivering_jobs:
+        raise HTTPException(status_code=409, detail="This job has already finished")
+    # Durable marker prevents a deploy's resume scan or another worker from
+    # starting it while this instance waits for its subprocess to exit.
+    os.makedirs(os.path.join(OUTPUT_DIR, job_id), exist_ok=True)
+    with open(_cancel_marker(job_id), "w") as marker:
+        marker.write("cancelled")
+    _cancelled_jobs.add(job_id)
+    heap = job_queue._queue
+    queued = [entry for entry in heap if entry[2] == job_id]
+    if queued:
+        heap[:] = [entry for entry in heap if entry[2] != job_id]
+        heapq.heapify(heap)
+        for _ in queued:
+            job_queue.task_done()
+        _queue_changed()
+    manifest = _read_manifest(job_id) or {}
+    busy_elsewhere = bool(manifest.get('heartbeat') and
+                          time.time() - float(manifest['heartbeat']) < HEARTBEAT_STALE_AFTER)
+    if (job_id in jobs and job_id not in _running_jobs
+            and job_id not in _admitting and not busy_elsewhere):
+        await _finish_queued_cancel(job_id)
+    return {"status": "cancelling" if os.path.exists(_cancel_marker(job_id)) else "cancelled"}
 
 
 @app.get("/api/status/{job_id}")
@@ -7116,12 +7429,14 @@ _JOB_ID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 async def restore_project(job_id: str, request: Request):
     if not BILLING_ENABLED:
         result = _local_workspace.result(job_id)
+        _local_workspace.mark_draft(job_id, False)
         if job_id not in jobs:
             recovered = _job_view_from_disk(job_id)
             if recovered:
                 jobs[job_id] = recovered
         return {"job_id": job_id, "status": "completed", "result": result,
-                "project_state": _local_workspace.state(job_id), "title": job_id}
+                "project_state": _local_workspace.state(job_id), "title": job_id,
+                "source": _local_workspace.info(job_id)["source"]}
     from sqlalchemy import select
     from cloud.auth import get_current_user_required
     from cloud.models import Project
@@ -7531,6 +7846,16 @@ class SubtitleRequest(BaseModel):
     # keeps the generator's defaults, which is what old clients send.
     max_chars: Optional[int] = None
     max_duration: Optional[float] = None
+    caption_engine: str = "ass"
+    subtle_style: str = "glide"
+    caption_accent: Optional[str] = None
+    caption_y: Optional[float] = None
+    caption_placement: str = "off"
+    caption_behind: str = "auto"
+    caption_scale: Optional[float] = None
+    caption_case: Optional[str] = None
+    caption_shadow: Optional[bool] = None
+    caption_highlights: Optional[bool] = None
     # Named look (subtitles.CAPTION_PRESETS); any field sent explicitly
     # alongside it overrides that field of the preset.
     preset: Optional[str] = None
@@ -7694,6 +8019,7 @@ async def get_clip_edl(job_id: str, clip_index: int, request: Request):
         "title": clip.get('video_title_for_youtube_short') or '',
         "segments": segments,
         "framing": (clip.get('recipe') or {}).get('framing') or 'auto',
+        "caption_style": clip.get('caption_style') or {},
         "canonical_range": canonical_range,
         "duration": total,
         "current_file": current_file,
@@ -7729,6 +8055,9 @@ class RerenderRequest(BaseModel):
     # None = inherit the recipe's framing (so plain trims keep the look);
     # 'auto' resets to the classifier; 'full'/'track' force a layout.
     framing: Optional[str] = None
+    # Optional caption look selected in the clip editor. When supplied it is
+    # persisted with the clip and reapplied during this recut.
+    caption_style: Optional[Dict[str, Any]] = None
 
 
 # Manual framing -> reframe-engine strategy. 'full' shows the whole source
@@ -7786,6 +8115,10 @@ async def _rerender_locked(req: RerenderRequest, request: Request, job):
     if req.clip_index < 0 or req.clip_index >= len(clips):
         raise HTTPException(status_code=404, detail="Clip not found")
     clip = clips[req.clip_index]
+    if req.caption_style:
+        clip['caption_style'] = {
+            k: v for k, v in req.caption_style.items() if k in CAPTION_STYLE_FIELDS
+        }
     transcript = data.get('transcript') or {}
 
     base_name = os.path.basename(json_files[0]).replace('_metadata.json', '')
@@ -8025,6 +8358,35 @@ async def set_clip_mode(req: ClipModeRequest, request: Request):
         return await _set_clip_mode_locked(req, request, job)
 
 
+_pro_cancel_events: dict = {}
+
+
+@app.post("/api/clip/{job_id}/{clip_index}/mode/cancel")
+async def cancel_clip_mode(job_id: str, clip_index: int, request: Request):
+    await _ensure_job_files(job_id, request)
+    job = jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    await _assert_job_owner(request, job)
+    event = _pro_cancel_events.get((job_id, clip_index))
+    if event is None:
+        return {"status": "not_running"}
+    event.set()
+    return {"status": "stopping"}
+
+
+@app.get("/api/clip/{job_id}/{clip_index}/mode/status")
+async def clip_mode_status(job_id: str, clip_index: int, request: Request):
+    await _ensure_job_files(job_id, request)
+    job = jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    await _assert_job_owner(request, job)
+    event = _pro_cancel_events.get((job_id, clip_index))
+    return {"status": "stopping" if event and event.is_set() else
+            "rendering" if event else "idle"}
+
+
 async def _set_clip_mode_locked(req: ClipModeRequest, request: Request, job):
     import pro_mode
     output_dir = os.path.join(OUTPUT_DIR, req.job_id)
@@ -8063,6 +8425,7 @@ async def _set_clip_mode_locked(req: ClipModeRequest, request: Request, job):
     reservation_id = None
     reuse = None
     if req.mode == "pro":
+        cancel_event = threading.Event()
         base_path = os.path.join(output_dir, base)
         # A restored project may only have the served file: with captions or
         # a hook still burned in, the reframing would crop and scale them.
@@ -8084,12 +8447,14 @@ async def _set_clip_mode_locked(req: ClipModeRequest, request: Request, job):
                 hook_seconds = float((clip.get('auto_hook') or {}).get('duration_seconds') or 5.0)
             except (TypeError, ValueError):
                 hook_seconds = 5.0
+        _pro_cancel_events[(req.job_id, req.clip_index)] = cancel_event
         try:
             new_base, updates = await loop.run_in_executor(
                 None, lambda: pro_mode.convert(
                     base_path, clean_name, clip, data.get('transcript') or {},
                     wait=PRO_WAIT_SECONDS, api_key=api_key, hook_seconds=hook_seconds,
-                    caption_style=CAPTION_PRESETS["cine"] if had_captions else None))
+                    caption_style=CAPTION_PRESETS["cine"] if had_captions else None,
+                    cancel_event=cancel_event))
         except Exception as e:
             if reservation_id:
                 await _metering.release_reservation(reservation_id)
@@ -8102,6 +8467,8 @@ async def _set_clip_mode_locked(req: ClipModeRequest, request: Request, job):
                                     detail="Pro mode needs a vertical clip.")
             print(f"❌ Pro mode error: {e}")
             raise HTTPException(status_code=500, detail="Pro mode could not render this clip.")
+        finally:
+            _pro_cancel_events.pop((req.job_id, req.clip_index), None)
         # Going back reuses the file served today when nothing on it changed.
         updates['pro_before'].update(served=_strip_watermark_copy(output_dir, served),
                                      layers=layers)
@@ -8830,6 +9197,10 @@ async def add_subtitles(req: SubtitleRequest, request: Request):
 
     # Re-subtitling must replace previous subtitles instead of burning over them.
     filename = await asyncio.to_thread(_strip_burned_captions, output_dir, filename)
+    # Hooked clips are valid subtitle sources too.  Strip the hook wrapper
+    # before opening the input; otherwise a re-style request can point at a
+    # transient hooked_* name that was never materialized on disk.
+    filename = await asyncio.to_thread(_strip_burned_hook, output_dir, filename)
 
     input_path = os.path.join(output_dir, filename)
     if not os.path.exists(input_path):
@@ -10164,6 +10535,11 @@ async def thumbnail_upload(
             segments = transcript.get("segments", [])
             duration = segments[-1]["end"] if segments else 0
 
+            if session_id not in thumbnail_sessions:
+                _remove_quietly(vpath)
+                if reservation_id:
+                    await _metering.release_reservation(reservation_id)
+                return
             thumbnail_sessions[session_id].update({
                 "transcript_ready": True,
                 "transcript": transcript,
@@ -10177,7 +10553,8 @@ async def thumbnail_upload(
                 await _metering.commit_reservation(reservation_id)
         except Exception as e:
             print(f"❌ [Thumbnail] Background Whisper failed: {e}")
-            thumbnail_sessions[session_id]["transcript_error"] = str(e)
+            if session_id in thumbnail_sessions:
+                thumbnail_sessions[session_id]["transcript_error"] = str(e)
             if reservation_id:
                 await _metering.release_reservation(reservation_id)
         finally:
@@ -10186,6 +10563,37 @@ async def thumbnail_upload(
     asyncio.create_task(run_background_whisper())
 
     return {"session_id": session_id}
+
+
+_cancelled_thumb_sessions: set = set()
+
+
+@app.get("/api/thumbnail/session/{session_id}")
+async def thumbnail_session_status(session_id: str, request: Request):
+    session = thumbnail_sessions.get(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Studio session not found")
+    await _assert_job_owner(request, session)
+    return {"transcript_ready": bool(session.get('transcript_ready')),
+            "transcript_error": session.get('transcript_error'),
+            "titles": session.get('titles') or [],
+            "thumbnail_texts": session.get('thumbnail_texts') or [],
+            "context": session.get('context') or '',
+            "thumbnails": session.get('generated_thumbnails') or []}
+
+
+@app.delete("/api/thumbnail/session/{session_id}")
+async def thumbnail_cancel_session(session_id: str, request: Request):
+    session = thumbnail_sessions.get(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Studio session not found")
+    await _assert_job_owner(request, session)
+    _cancelled_thumb_sessions.add(session_id)
+    thumbnail_sessions.pop(session_id, None)
+    _remove_quietly(session.get('video_path'))
+    shutil.rmtree(os.path.join(THUMBNAILS_DIR, session_id), ignore_errors=True)
+    shutil.rmtree(os.path.join(UPLOAD_DIR, f"thumb_{session_id}"), ignore_errors=True)
+    return {"status": "cancelled"}
 
 
 @app.post("/api/thumbnail/analyze")
@@ -10265,6 +10673,10 @@ async def thumbnail_analyze(
         loop = asyncio.get_event_loop()
         result = await loop.run_in_executor(
             None, analyze_video_for_titles, api_key, video_path, pre_transcript, use_compatible)
+        if session_id in _cancelled_thumb_sessions:
+            if reservation_id:
+                await _metering.release_reservation(reservation_id)
+            raise HTTPException(status_code=410, detail="Studio session was stopped")
 
         # Store/update session context
         if session_id not in thumbnail_sessions:
@@ -10526,9 +10938,15 @@ async def thumbnail_generate(
                 thumbnail_text_hint=text_hint, language=language,
                 frame_reference=frame_reference),
         )
+        if session_id in _cancelled_thumb_sessions:
+            shutil.rmtree(os.path.join(THUMBNAILS_DIR, session_id), ignore_errors=True)
+            raise HTTPException(status_code=410, detail="Studio session was stopped")
 
         if not thumbnails:
             raise HTTPException(status_code=500, detail="Thumbnail generation failed. Please check your Gemini API key has access to image generation (gemini-3.1-flash-image-preview model).")
+
+        if session_id in thumbnail_sessions:
+            thumbnail_sessions[session_id]['generated_thumbnails'] = thumbnails
 
         # Success — charge the reserved minutes.
         if reservation_id:

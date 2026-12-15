@@ -1,0 +1,127 @@
+/* Shared typography refinement: Impeccable + Jakub Krehel Better Typography.
+   Retain the established font families, palette, and video composition. */
+@font-face {
+  font-family: 'Luna Display';
+  src: url('/fonts/BarlowCondensed-SemiBold.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Luna Text';
+  src: url('/fonts/Manrope-Variable.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+}
+:root {
+  --sans: 'Luna Text', sans-serif;
+  --type-caption: .8125rem;
+  --type-interface: .875rem;
+  --type-body: 1rem;
+}
+body, .lr-app { font-family: 'Luna Text', sans-serif; }
+.lr-app { --sans: 'Luna Text', sans-serif; }
+.home-video-story .container { width: min(100% - 3rem, 76rem); margin-inline: auto; }
+.home-video-content h1 {
+  font-family: 'Luna Display', sans-serif !important;
+  font-size: clamp(4.5rem, 12vw, 11rem) !important;
+  font-weight: 600 !important;
+  line-height: .95 !important;
+  letter-spacing: -.015em !important;
+  text-shadow: 0 4px 24px rgba(0,0,0,.35);
+}
+.home-video-content h2 {
+  font-family: 'Luna Display', sans-serif;
+  font-size: clamp(2.75rem, 6vw, 5.5rem) !important;
+  font-weight: 600 !important;
+  line-height: 1.05 !important;
+  letter-spacing: -.01em !important;
+}
+.home-video-content h3 { font-family: 'Luna Text', sans-serif; font-weight: 600; line-height: 1.3; }
+.home-video-content p.type-body {
+  font-size: clamp(1rem, 1.5vw, 1.2rem) !important;
+  line-height: 1.7 !important;
+  font-weight: 400 !important;
+  letter-spacing: 0 !important;
+  color: rgba(255,255,255,.82) !important;
+}
+.home-video-content #hero p.type-body { font-size: clamp(1.1rem, 2vw, 1.5rem) !important; }
+.home-video-content .type-label { font-family: 'Luna Text', sans-serif; letter-spacing: .06em !important; }
+.home-video-content .btn { font-family: 'Luna Text', sans-serif; font-weight: 600 !important; letter-spacing: 0 !important; }
+.lr-app .lr-page-title { font-family: 'Luna Display', sans-serif; font-size: clamp(2.25rem, 4vw, 3.25rem) !important; font-weight: 600; }
+.lr-app .guided-section h2, .lr-app .guided-answer h2, .lr-app .guided-delay h2, .lr-app .guided-recovery h2 { font-family: 'Luna Display', sans-serif; font-size: clamp(1.75rem, 3vw, 2.5rem); line-height: 1.15; font-weight: 600; }
+h1, h2, h3, h4 { text-wrap: balance; overflow-wrap: break-word; }
+p { text-wrap: pretty; overflow-wrap: break-word; }
+a { text-underline-position: from-font; text-decoration-thickness: from-font; text-underline-offset: .18em; }
+button, input, select, textarea { font-family: inherit; }
+.home-video-content .type-headline { line-height: 1.15; letter-spacing: -.025em; }
+.home-video-content .type-body { font-size: var(--type-body); line-height: 1.65; max-width: 68ch; }
+.home-video-content .type-label { font-size: .75rem; font-weight: 500; line-height: 1.5; }
+.lr-app .lr-page-title { font-size: clamp(1.5rem, 2.5vw, 2rem); line-height: 1.2; letter-spacing: -.025em; }
+.lr-app .lr-page-sub, .lr-app .lr-body, .lr-app .lr-panel-note { font-size: var(--type-interface); line-height: 1.6; max-width: 70ch; }
+.lr-app .lr-panel-title { font-size: 1rem; line-height: 1.3; }
+.lr-app .lr-label, .lr-app .lr-field-label, .lr-app .lr-row-key { font-size: var(--type-interface); line-height: 1.5; }
+.lr-app .lr-micro, .lr-app .lr-brand-sub, .lr-app .lr-scope-meta,
+.lr-app .guided-footnote, .lr-app .guided-legend, .lr-app .guided-slider-labels,
+.lr-app .guided-site small, .lr-app .guided-metric small { font-size: .75rem; line-height: 1.5; }
+.lr-app .guided-answer-summary, .lr-app .guided-details,
+.lr-app .guided-site-copy span { font-size: var(--type-interface); line-height: 1.6; max-width: 68ch; }
+.lr-app .guided-site-copy strong, .lr-app .guided-recovery-card strong { font-size: 1rem; line-height: 1.35; }
+.lr-app .guided-recovery-card span { font-size: var(--type-interface); line-height: 1.6; }
+.lr-app .guided-details summary { font-size: var(--type-interface); line-height: 1.5; padding-block: .25rem; }
+.lr-app .lr-input { font-size: var(--type-interface); line-height: 1.5; }
+.lr-app .lr-num, .lr-app .lr-clock-time, .lr-app .guided-delay-value,
+.lr-app .guided-metric strong, .type-data { font-variant-numeric: tabular-nums; }
+.lr-app .lr-btn, .lr-app .lr-nav-link { font-size: var(--type-interface); }
+@media (max-width: 640px) {
+  input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), select, textarea,
+  .lr-app .lr-input { font-size: 1rem; }
+  .lr-app .lr-page-head { flex-wrap: wrap; }
+}
+
+.lunaris-brand-lockup { display:inline-flex; align-items:center; gap:10px; color:#fff; font-family:'Luna Text',sans-serif; font-size:1.1rem; font-weight:650; letter-spacing:.01em; }
+.lunaris-brand-lockup img { width:54px; height:54px; object-fit:contain; }
+.lunaris-brand-film { width:min(420px,75vw); aspect-ratio:16/9; margin:0 auto 12px; overflow:hidden; border-radius:12px; }
+.lunaris-brand-film video { display:block; width:100%; height:100%; object-fit:contain; }
+@media(prefers-reduced-motion:reduce) { .lunaris-brand-film video { visibility:hidden; } .lunaris-brand-film { background:url('/logo-clipn.png') center/contain no-repeat; } }
+
+/* The supplied square asset has generous internal space. Frame that space
+   without distorting the artwork, so the full wordmark stays legible. */
+.lunaris-brand-lockup { position:relative; display:block; width:132px; height:84px; overflow:hidden; flex:none; }
+.lunaris-brand-lockup img { position:absolute; width:148px; height:148px; max-width:none; left:-8px; top:-32px; object-fit:contain; }
+.lunaris-intro { position:fixed; inset:0; z-index:10000; display:grid; place-items:center; background:#e5e5e7; }
+.lunaris-intro video { width:100%; height:100%; object-fit:contain; }
+.lunaris-intro button { position:absolute; bottom:max(28px,env(safe-area-inset-bottom)); right:28px; padding:12px 22px; border:1px solid #333; border-radius:999px; background:#fff; color:#161b25; font:600 .875rem 'Luna Text',sans-serif; cursor:pointer; }
+.lunaris-intro button:focus-visible { outline:3px solid #161b25; outline-offset:5px; }
+@media(max-width:600px) { .lunaris-brand-lockup { width:108px; height:68px; } .lunaris-brand-lockup img { width:122px; height:122px; left:-7px; top:-27px; } }
+
+/* Reference direction: open, regular-weight grotesk typography throughout. */
+.lr-app.luna-journey h1,.lr-app .lr-page-title,.lr-app h2,.lr-app h3 { font-family:'Luna Text',sans-serif !important; font-weight:400 !important; letter-spacing:-.035em; line-height:1.18; }
+.lr-app.luna-journey h1 { font-size:clamp(2rem,4.5vw,3rem); }
+
+/* Lunaris boarding-pass identity: cream stock, navy ink, condensed display. */
+:root { --lunaris-paper:#e6dcc4; --lunaris-ink:#1c2738; --lunaris-night:#1c2b3c; }
+body { background:#101a26; color:#f3e8cf; }
+.lunaris-home h1,.lunaris-home h2,.lunaris-home h3,.lr-app.luna-journey h1,.lr-app.luna-journey h2,.lr-app.luna-journey h3 { font-family:'Luna Display',sans-serif !important; font-weight:600 !important; text-transform:uppercase; letter-spacing:.005em !important; line-height:1.06 !important; }
+.lr-app.luna-journey { background:#e6dcc4; color:#1c2738; }
+.lr-app.luna-journey .journey-header { border-bottom:1px solid #1c273840; }
+.lr-app.luna-journey .journey-brand img { filter:brightness(0); }
+.lr-app.luna-journey .journey-header>span,.lr-app.luna-journey .journey-intro,.lr-app.luna-journey .journey-footnote,.lr-app.luna-journey .journey-details,.lr-app.luna-journey .journey-back,.lr-app.luna-journey .journey-checks small,.lr-app.luna-journey .journey-plan small,.lr-app.luna-journey .journey-plan>span { color:#4d5660; }
+.lr-app.luna-journey .journey-progress button { color:#56606a; border-color:#1c273835; }
+.lr-app.luna-journey .journey-progress button[aria-current] { color:#1c2738; border-color:#1c2738; }
+.lr-app.luna-journey .journey-symbol { background:#1c2b3c; color:#f3e8cf; border-radius:2px; }
+.lr-app.luna-journey select,.lr-app.luna-journey input:not([type=range]) { background:#f0e8d6; color:#1c2738; border-color:#1c273860; border-radius:2px; color-scheme:light; font-family:'Courier New',monospace; }
+.lr-app.luna-journey .journey-primary { background:#1c2b3c; color:#f3e8cf; border-radius:2px; }
+.lr-app.luna-journey .journey-primary:hover { background:#2d4359; }
+.lr-app.luna-journey .journey-checks,.lr-app.luna-journey .journey-checks>div,.lr-app.luna-journey .journey-details { border-color:#1c273840; }
+.lr-app.luna-journey .journey-checks>div>svg { color:#1c2738; }
+.lr-app.luna-journey .journey-checks b { color:#923a2b; }
+.lr-app.luna-journey .journey-checks b[data-pass=true] { color:#286047; }
+.lr-app.luna-journey .journey-caution { color:#7b4820; }
+.lr-app.luna-journey .journey-delay { background:#1c2b3c; border-radius:3px; color:#f3e8cf; }
+.lr-app.luna-journey .journey-checks small,.lr-app.luna-journey .journey-plan p,.lr-app.luna-journey .journey-delay strong { font-family:'Courier New',monospace; }
+.lr-app.luna-journey :is(button,input,select,summary,a):focus-visible { outline-color:#537eae; }
+/* Bold ticket titles paired with light printed details. */
+.lunaris-home h1,.lunaris-home h2,.lunaris-home h3 { font-family:'Avenir Next Condensed','Luna Display',sans-serif !important; font-weight:800 !important; letter-spacing:0 !important; }
+.lunaris-home .lh-story p,.lunaris-home .lh-path p,.lunaris-home .lh-hero p { font-family:'Courier New',monospace; font-weight:400; }

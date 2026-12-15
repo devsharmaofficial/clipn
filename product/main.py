@@ -34,7 +34,7 @@ import llm_backend
 import yt_account
 import twitch_signals
 from clip_selection import (build_transcript_windows, clip_count_targets,
-                            clip_duration_bounds, dedupe_overlapping,
+                            clip_duration_bounds, compact_score_text, dedupe_overlapping,
                             score_batches, shortlist_target,
                             snap_clip_to_words, trim_to_best,
                             vision_segments)
@@ -882,7 +882,12 @@ def download_youtube_video(url, output_dir=".", on_audio=None, allow_paid=True,
     # wait minutes for another job's download of the same video, which an
     # in-process caller on a shared executor must not; nor with a cap, which
     # expects the fetch itself to stop there.
-    cacheable = (use_cache and cap_minutes is None and source_cache.enabled()
+    # Cached entries predate explicit source-height selection and do not carry
+    # reliable resolution metadata, so never let one override the user's
+    # requested maximum/lower source quality.
+    cacheable = (use_cache and cap_minutes is None
+                 and not os.environ.get("SOURCE_QUALITY", "").strip()
+                 and source_cache.enabled()
                  and bool(source_cache.video_id(url)))
     if not cacheable:
         with ssrf_guard.guarded():
@@ -998,7 +1003,15 @@ def _download_youtube_video(url, output_dir=".", on_audio=None, allow_paid=True,
     # DIRECT attempt too, so with DIRECT_FIRST=1 (which serves most downloads)
     # every YouTube source arrived at 720p and, since the reframe inherits the
     # source height, 80% of delivered clips came out 406x720 (audited 25-jul-2026).
-    def _hd_fmt_for(capped):
+    def _hd_fmt_for(capped, source_height=None):
+        # Honor a requested YouTube source height. The UI defaults this to the
+        # best listed height; explicit lower values cap selection accordingly.
+        # The paid per-GB route retains its existing 720p bandwidth ceiling.
+        if source_height:
+            limit = min(int(source_height), 720) if capped else int(source_height)
+            return (f'bestvideo[vcodec^=avc1][height<={limit}][ext=mp4]+bestaudio[ext=m4a]/'
+                    f'bestvideo[height<={limit}]+bestaudio/'
+                    f'best[height<={limit}][ext=mp4]/best[height<={limit}]/best')
         if capped:
             return ('bestvideo[vcodec^=avc1][height<=720][ext=mp4]+bestaudio[ext=m4a]/'
                     'bestvideo[vcodec^=avc1][height<=720]+bestaudio/'
@@ -1174,16 +1187,28 @@ def _download_youtube_video(url, output_dir=".", on_audio=None, allow_paid=True,
     if _skip_statics and _proxy and is_youtube_url(url):
         print("🌐 The probe found the static IPs bot-checked for this video: "
               "downloading through the paid proxy directly.")
-    attempts = [
-        (label,
-         fallback_args if label.startswith('fallback') else hd_args,
-         _hd_fmt_for(capped),
-         proxy,
-         not (label.startswith('fallback') and hd_args))
-        for label, capped, proxy in plan_download_attempts(
+    raw_source_height = str(os.environ.get("SOURCE_QUALITY", "max")).strip().lower()
+    if raw_source_height in ("", "max", "best", "highest"):
+        requested_source_height = 8640
+    else:
+        try:
+            requested_source_height = int(raw_source_height)
+        except (TypeError, ValueError):
+            requested_source_height = 8640
+    attempts = []
+    for label, capped, proxy in plan_download_attempts(
             _direct_first, _statics, _proxy, bool(hd_args), youtube=is_youtube_url(url),
-            skip_statics=_skip_statics)
-    ]
+            skip_statics=_skip_statics):
+        is_fallback = label.startswith('fallback')
+        # First try the user's selected maximum. If YouTube rejects the
+        # highest stream (commonly a signed-URL/codec 403), the conservative
+        # extractor gets a 1080p fallback so the job can still complete.
+        height = requested_source_height
+        if is_fallback and height and height > 1080:
+            height = 1080
+        attempts.append((label, fallback_args if is_fallback else hd_args,
+                         _hd_fmt_for(capped, height), proxy,
+                         not (is_fallback and hd_args)))
     if not is_youtube_url(url):
         print("🌐 Direct file URL: downloading from the server's own IP (no proxy).")
 
@@ -1217,7 +1242,7 @@ def _download_youtube_video(url, output_dir=".", on_audio=None, allow_paid=True,
         # bound to the IP that extracted it, and the residential proxy rotates
         # its exit IP between requests. Retrying re-extracts and usually lands
         # on a consistent IP (3 of 62 downloads hit this on 22-jul-2026).
-        for retry in range(2):
+        for retry in range(3):
             try:
                 print(f"📥 Download attempt: {label}" + (f" (retry {retry})" if retry else ""))
                 sanitized_title = _attempt(ea, fmt, proxy, cookies)
@@ -1257,9 +1282,9 @@ def _download_youtube_video(url, output_dir=".", on_audio=None, allow_paid=True,
                         age_refused = True
                     break
                 retryable = '403' in str(e) or 'Forbidden' in str(e)
-                if not retryable or retry == 1:
+                if not retryable or retry == 2:
                     break
-                time.sleep(3)
+                time.sleep(2 * (retry + 1))
         if sanitized_title is not None:
             break
         # The video itself is off limits: another route (or the paid proxy)
@@ -2309,18 +2334,43 @@ def _run_stage_split(client, model_name, items, build_prompt, schema, key, costs
         print(f"   🚫 {label}: Gemini blocked a batch of {len(items)}; retrying as {mid} + {len(items) - mid}")
         return (_run_stage_split(client, model_name, items[:mid], build_prompt, schema, key, costs, label)
                 + _run_stage_split(client, model_name, items[mid:], build_prompt, schema, key, costs, label))
+    except Exception as e:
+        # Don't discard a long analysis because one large local-model reply was
+        # malformed or truncated. Smaller prompts can recover good candidates.
+        message = str(e).lower()
+        recoverable = any(token in message for token in (
+            "failed to parse", "invalid json", "jsondecodeerror",
+            "validation error", "did not contain a json object",
+            "empty response body", "llm_context_overflow"))
+        if not recoverable:
+            raise
+        if len(items) == 1:
+            print(f"   ⚠️ {label}: unusable model JSON for window "
+                  f"{items[0].get('id')}; skipping that window and continuing.")
+            return []
+        mid = len(items) // 2
+        if "llm_context_overflow" in message:
+            print(f"   ⚠️ {label}: model context too small for {len(items)} windows; "
+                  f"automatically retrying as {mid} + {len(items) - mid}.")
+        else:
+            print(f"   ⚠️ {label}: unusable JSON for {len(items)} windows; "
+              f"retrying in smaller groups ({mid} + {len(items) - mid}).")
+        return (_run_stage_split(client, model_name, items[:mid], build_prompt, schema, key, costs, label)
+                + _run_stage_split(client, model_name, items[mid:], build_prompt, schema, key, costs, label))
 
 
 def score_batch_size():
     """Transcript windows per scoring call: ``LLM_SCORE_BATCH`` if set, else
-    8 for Gemini (1M context) and 3 for an OpenAI-compatible server."""
+    8 for Gemini (1M context) and 6 for an OpenAI-compatible server. Local
+    ranking sends compact excerpts; an overflow
+    is automatically bisected and retried by _run_stage_split."""
     raw = os.environ.get("LLM_SCORE_BATCH", "").strip()
     if raw:
         try:
             return max(1, int(raw))
         except ValueError:
             pass
-    return 3 if llm_backend.active() else 8
+    return 6 if llm_backend.active() else 8
 
 
 def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
@@ -2372,9 +2422,9 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
 
         # --- Pass 1: score windows in batches, keep the highest-scoring ---
         scored = []
-        # Local models usually run with a 4-8k context (Ollama defaults to
-        # 4096 unless OLLAMA_CONTEXT_LENGTH says otherwise) and 8 windows of
-        # transcript do not fit; a silently truncated prompt scores garbage.
+        # Ollama defaults to a 4096-token context. Keep the local default
+        # conservative and let _run_stage_split recover automatically if a
+        # particular transcript window is unusually long.
         SCORE_BATCH = score_batch_size()
         # The batches only split the work: the prompt scores every window it
         # is given and the shortlist below is the global top `target`. Letting
@@ -2386,10 +2436,11 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
         if heat:
             print(f"   👀 Viewer clips fall in {len(heat)} window(s).")
 
-        def _payload(ws):
+        def _payload(ws, compact=False):
             out = []
             for w in ws:
-                item = {"id": w["id"], "start": w["start"], "end": w["end"], "text": w["text"]}
+                item = {"id": w["id"], "start": w["start"], "end": w["end"],
+                        "text": compact_score_text(w["text"]) if compact else w["text"]}
                 h = heat.get(w["id"])
                 if h:
                     item["viewers_clipped"] = h["clips"]
@@ -2401,7 +2452,7 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
         def _score_prompt(ws):
             return gemini_worker.SCORE_PROMPT_TEMPLATE.format(
                 video_duration=video_duration, language=language,
-                windows_json=json.dumps(_payload(ws), ensure_ascii=False))
+                windows_json=json.dumps(_payload(ws, compact=llm_backend.active()), ensure_ascii=False))
 
         for batch in score_batches(windows, SCORE_BATCH):
             scored.extend(_run_stage_split(

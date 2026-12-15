@@ -5,7 +5,7 @@ Run as a short subprocess by app.py BEFORE a job starts, so the user can decide
 to abort (and e.g. refresh cookies) instead of burning 20+ minutes of
 transcription and rendering on a 360p-only source.
 
-Prints JSON to stdout: {"max_height": int, "mode": str, "cookies_invalid": bool}
+Prints JSON to stdout with the distinct available video heights as well as max.
 Always exits 0 — the caller treats probe failures as "unknown" and starts the
 job anyway (fail-open), where the in-job warning still applies.
 """
@@ -37,7 +37,8 @@ def main() -> int:
     parser.add_argument("--url", required=True)
     args = parser.parse_args()
 
-    result = {"max_height": 0, "mode": None, "cookies_invalid": False, "duration": 0}
+    result = {"max_height": 0, "available_heights": [], "mode": None,
+              "cookies_invalid": False, "duration": 0}
     # Same gates as the metering probe and the download (app.py also checks
     # before spawning this): a URL on a private / tailnet address, or a
     # YouTube page that is not one video, never reaches yt-dlp. The empty
@@ -115,6 +116,7 @@ def main() -> int:
                     and f.get('ext') != 'mhtml'
                 ]
                 max_height = max(heights, default=0)
+                result["available_heights"] = sorted({int(h) for h in heights if h}, reverse=True)
                 if max_height > result["max_height"]:
                     result["max_height"] = max_height
                     result["mode"] = mode

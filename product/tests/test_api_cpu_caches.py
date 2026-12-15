@@ -5,6 +5,7 @@ the static config tells the browser it may reuse it."""
 import asyncio
 import contextlib
 import uuid
+import pytest
 
 from fastapi.testclient import TestClient
 
@@ -184,8 +185,15 @@ def test_quiet_access_log_keeps_errors_and_other_paths():
     assert f.filter(rec("/api/me", 200))
 
 
-def test_a_job_starts_through_nice_without_a_preexec_fn(monkeypatch):
+@pytest.mark.parametrize("original_engine", [False, True])
+def test_a_job_starts_through_nice_without_a_preexec_fn(monkeypatch, tmp_path, original_engine):
     seen = {}
+    monkeypatch.delenv("CLIPN_ENGINE_SCRIPT", raising=False)
+    engine = tmp_path / "original" / "main.py"
+    if original_engine:
+        engine.parent.mkdir()
+        engine.write_text("# untouched engine entry point\n")
+        monkeypatch.setenv("CLIPN_ENGINE_SCRIPT", str(engine))
 
     class _P:
         stdout = None
@@ -206,3 +214,4 @@ def test_a_job_starts_through_nice_without_a_preexec_fn(monkeypatch):
     monkeypatch.setattr(app_module.shutil, "which", lambda name: "/usr/bin/nice")
     asyncio.run(app_module._run_main("j", ["python", "main.py"], {}))
     assert seen["cmd"][:3] == ["nice", "-n", "10"] and seen["preexec"] is None
+    assert seen["cmd"][3:] == ["python", str(engine) if original_engine else "main.py"]

@@ -1,6 +1,44 @@
 /* Hallmark · genre: atmospheric · macrostructure: Marquee Hero · theme: lumen (night) · design-system: design.md · designed-as-app · nav: N9 · footer: Ft5 · enrichment: filament apparatus */
 
 /* ---- hero: blueprint grid + paper emission (top-right) ---- */
+@font-face {
+  font-family: "Clipn Display";
+  src: url("/fonts/Anton-Regular.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+.clipn-moonis .hero-blueprint {
+  color: #f3ead7;
+  background-color: #172f49;
+  background-image:
+    linear-gradient(rgba(13, 31, 50, .68), rgba(13, 31, 50, .68)),
+    url("/brand/paper-grain.png"),
+    linear-gradient(to right, var(--rule-blueprint) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--rule-blueprint) 1px, transparent 1px);
+  background-size: auto, 420px 420px, 48px 48px, 48px 48px;
+}
+
+.clipn-moonis .hero-blueprint .text-muted,
+.clipn-moonis .hero-blueprint .text-ink2,
+.clipn-moonis .hero-blueprint .eyebrow { color: #d5d5cf; }
+.clipn-moonis .hero-h1 { color: #f3ead7; text-transform: uppercase; font-weight: 400; letter-spacing: -.025em; line-height: .98; }
+.clipn-moonis .hero-h1 em { color: #ff705d; }
+.clipn-moonis .hero-h1 em::after { background: #ff705d; }
+.clipn-moonis .hero-blueprint .input-field { background: #f4eddd; color: #172f49; border: 1px solid #d8ceb9; border-radius: 3px; }
+.clipn-moonis .hero-blueprint .btn-primary { background: #ff6855; color: #172f49; border-radius: 3px; }
+.clipn-moonis .hero-blueprint .btn-ghost { color: #f3ead7; border-color: #f3ead780; border-radius: 3px; }
+.clipn-moonis .hero-blueprint .apparatus-chamber { border-radius: 4px; }
+.clipn-moonis .card { border-radius: 3px; box-shadow: none; background-color: rgba(248, 244, 233, .88); }
+.clipn-moonis .btn-primary { border-radius: 3px; }
+.clipn-moonis .input-field { border-radius: 3px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .clipn-moonis *, .clipn-moonis *::before, .clipn-moonis *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+}
+
+/* ---- hero: blueprint grid + paper emission (top-right) ---- */
 .hero-blueprint {
   background-image:
     radial-gradient(55% 45% at 82% 0%, var(--color-paper-emit) 0%, transparent 70%),

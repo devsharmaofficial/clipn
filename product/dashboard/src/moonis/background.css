@@ -1,0 +1,14 @@
+
+
+/* The homepage is one native scroll, with all sections above one video. */
+.home-video-story { position: relative; isolation: isolate; width: 100%; }
+.home-video-background { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: #05070d; }
+.home-video-background video { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center center; }
+.home-video-shade { position: absolute; inset: 0; background: rgba(5,7,13,.58); }
+.home-video-content { position: relative; width: 100%; }
+.home-video-content > section { background: transparent !important; scroll-margin-top: 80px; }
+.home-video-content > section > .star-field,
+.home-video-content > section > .glow-cyan,
+.home-video-content > section > .glow-amber { display: none; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto !important; } }
+

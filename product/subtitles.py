@@ -237,28 +237,24 @@ def generate_srt(transcript, clip_start, clip_end, output_path, max_chars=20, ma
 SAFE_MARGIN_V = 43
 
 
-# The caption look applied automatically to every generated clip. Chosen by
-# rendering four candidates on a real clip and comparing them (25-jul-2026):
-# white Anton uppercase with a yellow active word, black outline, gentle pop.
-# Yellow because it is the one colour that almost never occurs in footage, so
-# the active word reads instantly on any background; the base text stays fully
-# opaque (dimming it tested worse over bright scenes). Size and outline came
-# down from 44 / 4 to 40 / 2 (17-nov-2026): at 44 a line held one or two words
-# and the outline ate the letter shapes. This is a starting point, not a cage:
-# the subtitle modal still overrides every field.
+# The caption look applied automatically to every newly generated clip. This
+# is a Subtle-inspired editorial look: sentence case, short readable pages,
+# soft shadow, and a restrained active-word lift. Existing rendered files are
+# never rewritten by changing this default.
 AUTO_CAPTION_STYLE = {
     "style": "karaoke",
     "alignment": "bottom",
-    "font_name": "Anton",
-    "font_size": 40,
+    "font_name": "Montserrat ExtraBold",
+    "font_size": 38,
     "font_color": "#FFFFFF",
-    "highlight_color": "#FFE500",
+    "highlight_color": "#F6F1E8",
     "border_color": "#000000",
-    "border_width": 2,
+    "border_width": 0,
     "effect": "pop",
-    "base_opacity": 1.0,
-    "uppercase": True,
-    "max_chars": 18,
+    "base_opacity": 0.72,
+    "uppercase": False,
+    "shadow": 2,
+    "max_chars": 14,
     "max_duration": 1.4,
 }
 
@@ -274,6 +270,29 @@ CAPTION_PRESETS = {
     "default": {**_PRESET_BASE, "font_name": "Anton", "font_size": 40,
                 "highlight_color": "#FFE500", "border_width": 2, "effect": "pop",
                 "uppercase": True, "max_chars": 18},
+    # Subtle-inspired local looks. These use the existing word-timed ASS
+    # renderer, so they work in the same container as every other caption
+    # operation and never require a second ASR or browser-rendering stack.
+    "subtle": {**_PRESET_BASE, "font_name": "Montserrat ExtraBold", "font_size": 38,
+                "highlight_color": "#B8FF5A", "border_width": 1, "shadow": 2,
+                "effect": "none", "uppercase": False, "base_opacity": 0.78,
+                "max_chars": 14},
+    "glide": {**_PRESET_BASE, "font_name": "Montserrat ExtraBold", "font_size": 38,
+              "highlight_color": "#F6F1E8", "border_width": 0, "shadow": 2,
+              "effect": "pop", "uppercase": False, "base_opacity": 0.72,
+              "max_chars": 14},
+    "accent": {**_PRESET_BASE, "font_name": "Montserrat ExtraBold", "font_size": 40,
+               "highlight_color": "#B8FF5A", "border_width": 2, "shadow": 2,
+               "effect": "pop", "uppercase": False, "base_opacity": 0.86,
+               "max_chars": 13},
+    "glass": {**_PRESET_BASE, "font_name": "Montserrat ExtraBold", "font_size": 36,
+              "highlight_color": "#111111", "border_width": 1, "shadow": 0,
+              "effect": "highlight", "uppercase": False, "base_opacity": 1.0,
+              "bg_color": "#F4F0E8", "bg_opacity": 0.88, "max_chars": 12},
+    "block": {**_PRESET_BASE, "font_name": "Anton", "font_size": 42,
+              "highlight_color": "#FFB000", "border_width": 3, "shadow": 2,
+              "effect": "box", "uppercase": True, "base_opacity": 1.0,
+              "max_chars": 12},
     # Words appear as they are spoken, yellow active word, shadow.
     "hormozi": {**_PRESET_BASE, "font_name": "Montserrat ExtraBold", "font_size": 44,
                 "highlight_color": "#FFE500", "border_width": 4, "shadow": 2,

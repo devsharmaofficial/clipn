@@ -2,7 +2,13 @@
 // If VITE_API_URL is set (e.g. in production), use it.
 // Otherwise, default to empty string which means relative paths (proxied in dev).
 
-export const API_BASE_URL = import.meta.env.VITE_API_URL || '';
+// Vite's dev server applies the API proxy, but `vite preview` does not.
+// Keep the local preview useful even when it is started without env vars.
+const isLocalPreview = typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') &&
+  window.location.port === '5176';
+export const API_BASE_URL = import.meta.env.VITE_API_URL ||
+  (isLocalPreview ? 'http://localhost:8001' : '');
 
 // Cloud: /videos and /thumbnails answer only to their owner. A <video> or
 // <img> cannot send the Authorization header, so the app fetches a short-lived

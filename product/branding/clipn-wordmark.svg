@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 790 320" role="img" aria-labelledby="title desc">
+  <title id="title">clipn</title>
+  <desc id="desc">A custom lowercase wordmark for Clipn.</desc>
+  <g fill="#111111">
+    <!-- c: open, softly squared counter with crisp terminal -->
+    <path d="M181 74H126C78 74 48 104 48 152s30 78 78 78h55v-39h-53c-25 0-40-15-40-39s15-39 40-39h53z"/>
+    <!-- l: simple stem, aligned to the cap height -->
+    <path d="M223 36h48v194h-48z"/>
+    <!-- i: a generous dot keeps the wordmark warm and legible -->
+    <path d="M302 92h48v138h-48zM302 36h48v42h-48z"/>
+    <!-- p: sturdy bowl and a clean descender -->
+    <path fill-rule="evenodd" d="M381 92h47v20c13-16 31-24 53-24 42 0 70 32 70 76s-28 76-70 76c-21 0-39-8-52-22v62h-48zm47 72c0 25 14 41 37 41s38-16 38-41-15-41-38-41-37 16-37 41"/>
+    <!-- n: open shoulder, with one clipped terminal as the ownable cue -->
+    <path d="M583 92h47v21c13-17 31-25 54-25 39 0 64 27 64 69v73h-48v-68c0-23-10-35-30-35-22 0-39 17-39 41v62h-48z"/>
+  </g>
+</svg>

@@ -11,6 +11,7 @@ from clip_selection import (
     shortlist_target,
     snap_clip_to_words,
     compact_words,
+    compact_score_text,
     lookup_model_prices,
     trim_to_best,
     vision_segments,
@@ -23,6 +24,16 @@ def _seg(start, end, text):
 
 def _word(w, s, e):
     return {"w": w, "s": s, "e": e}
+
+
+def test_compact_score_text_preserves_opening_middle_and_payoff():
+    text = " ".join(["opening"] + ["filler"] * 80 + ["middle"] +
+                    ["filler"] * 80 + ["payoff"])
+    excerpt = compact_score_text(text, max_chars=120)
+    assert "opening" in excerpt
+    assert "middle" in excerpt
+    assert "payoff" in excerpt
+    assert len(excerpt) < len(text) / 2
 
 
 class TestBuildTranscriptWindows:

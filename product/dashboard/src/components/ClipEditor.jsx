@@ -7,6 +7,7 @@ import {
 import { getApiUrl, withParam } from '../config';
 import { apiFetch, apiJson, QuotaError, openQuotaWall } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import SubtleLivePreview from './SubtleLivePreview';
 
 // Full-screen clip editor: shows WHICH source segments a clip was cut from,
 // lets the user trim/extend/split/reorder them (word-snapped), and re-renders
@@ -104,6 +105,20 @@ export default function ClipEditor({ jobId, clipIndex, clipTitle, onClose, onRer
 
     const [snapToWords, setSnapToWords] = useState(true);
     const [reapplyCaptions, setReapplyCaptions] = useState(true);
+    const [captionEngine, setCaptionEngine] = useState('subtle');
+    const [subtleStyle, setSubtleStyle] = useState('glide');
+    const [captionUppercase, setCaptionUppercase] = useState(false);
+    const [captionAccent, setCaptionAccent] = useState('#86E4F0');
+    const [captionY, setCaptionY] = useState(66);
+    const [captionBehind, setCaptionBehind] = useState('auto');
+    const [captionPosition, setCaptionPosition] = useState('bottom');
+    const [captionAccentColor, setCaptionAccentColor] = useState('#FFE500');
+    const [captionScale, setCaptionScale] = useState(100);
+    const [captionCase, setCaptionCase] = useState('lower');
+    const [captionShadow, setCaptionShadow] = useState(true);
+    const [captionHighlights, setCaptionHighlights] = useState(true);
+    const [showCaptionWords, setShowCaptionWords] = useState(false);
+    const [captionDirty, setCaptionDirty] = useState(false);
     // Framing override: 'auto' (classifier) | 'full' (whole frame) | 'track'.
     const [framing, setFraming] = useState('auto');
     const [renderedFraming, setRenderedFraming] = useState('auto');
@@ -190,6 +205,20 @@ export default function ClipEditor({ jobId, clipIndex, clipTitle, onClose, onRer
                 setRenderedSegments(data.segments.map((s) => ({ ...s })));
                 setFraming(data.framing || 'auto');
                 setRenderedFraming(data.framing || 'auto');
+                const look = data.caption_style || {};
+                setCaptionEngine(look.caption_engine || 'subtle');
+                setSubtleStyle(look.subtle_style || 'glide');
+                setCaptionPosition(look.position || 'bottom');
+                setCaptionUppercase(!!look.uppercase);
+                setCaptionAccent(look.caption_accent || '#86E4F0');
+                setCaptionAccentColor(look.caption_accent || '#FFE500');
+                setCaptionY(look.caption_y ?? 66);
+                setCaptionBehind(look.caption_behind || 'auto');
+                setCaptionScale(look.caption_scale ?? 100);
+                setCaptionCase(look.caption_case || (look.uppercase ? 'upper' : 'lower'));
+                setCaptionShadow(look.caption_shadow !== false);
+                setCaptionHighlights(look.caption_highlights !== false);
+                setCaptionDirty(false);
                 setReapplyCaptions(true);
                 setPreviewUrl(getApiUrl(`/videos/${jobId}/${data.current_file}`));
             } catch (e) {
@@ -215,8 +244,8 @@ export default function ClipEditor({ jobId, clipIndex, clipTitle, onClose, onRer
     const dirty = useMemo(() => {
         if (!renderedSegments) return false;
         return JSON.stringify(segments) !== JSON.stringify(renderedSegments)
-            || framing !== renderedFraming;
-    }, [segments, renderedSegments, framing, renderedFraming]);
+            || framing !== renderedFraming || captionDirty;
+    }, [segments, renderedSegments, framing, renderedFraming, captionDirty]);
 
     // Trim bounds: with the source gone, cuts must stay inside the range the
     // canonical file was rendered from.
@@ -854,6 +883,20 @@ export default function ClipEditor({ jobId, clipIndex, clipTitle, onClose, onRer
                     snap_to_words: false, // boundaries are already word-snapped client-side
                     reapply_captions: reapplyCaptions,
                     framing,
+                    caption_style: reapplyCaptions ? {
+                        caption_engine: captionEngine,
+                        subtle_style: subtleStyle,
+                        position: captionPosition,
+                        uppercase: captionUppercase,
+                        caption_accent: captionAccent,
+                        caption_y: Number(captionY),
+                        caption_placement: 'off',
+                        caption_behind: captionBehind,
+                        caption_scale: captionScale,
+                        caption_case: captionCase,
+                        caption_shadow: captionShadow,
+                        caption_highlights: captionHighlights,
+                    } : null,
                 }),
             });
             if (!res.ok) {
@@ -865,6 +908,7 @@ export default function ClipEditor({ jobId, clipIndex, clipTitle, onClose, onRer
             setRenderedSegments(data.recipe.segments.map((s) => ({ ...s })));
             setRenderedFraming(data.framing || 'auto');
             setFraming(data.framing || 'auto');
+            setCaptionDirty(false);
             dispatch({ type: 'init', segments: data.recipe.segments.map((s) => ({ ...s })) });
             setPreviewUrl(withParam(getApiUrl(data.new_video_url), 't', Date.now()));
             onRerendered?.(clipIndex, data);
@@ -920,6 +964,29 @@ export default function ClipEditor({ jobId, clipIndex, clipTitle, onClose, onRer
         }
         return out;
     }, [words]);
+
+    // The program monitor has a live caption layer. It intentionally uses the
+    // same source clock as the transcript, so changing style controls never
+    // waits for a server render.
+    const subtlePreviewWords = useMemo(() => {
+        let clipOffset = 0;
+        const out = [];
+        for (const segment of segments) {
+            for (const word of words) {
+                if (word.e <= segment.start || word.s >= segment.end) continue;
+                const start = Math.max(word.s, segment.start) - segment.start + clipOffset;
+                const end = Math.min(word.e, segment.end) - segment.start + clipOffset;
+                if (end > start) out.push({ text: captionText(word.w), startMs: Math.round(start * 1000), endMs: Math.round(end * 1000), emphasis: /\\d|\\$|€|₹|%/.test(word.w) });
+            }
+            clipOffset += segment.end - segment.start;
+        }
+        return out;
+    }, [segments, words, captionCase]);
+    const captionText = (value) => captionCase === 'upper' ? value.toUpperCase() : captionCase === 'lower' ? value.toLowerCase() : value;
+    const resetCaptionTweak = () => {
+        setCaptionAccentColor('#FFE500'); setCaptionScale(100); setCaptionCase('lower');
+        setCaptionY(66); setCaptionShadow(true); setCaptionHighlights(true); setCaptionDirty(true);
+    };
 
     // Direct scrollTop, not scrollIntoView: the latter also scrolls every
     // ancestor, which would yank the whole column around mid-drag.
@@ -1309,18 +1376,29 @@ export default function ClipEditor({ jobId, clipIndex, clipTitle, onClose, onRer
                         )}
                     </div>
                     <div className="flex-1 min-h-0 flex items-center justify-center">
-                        <div className="h-full max-h-full aspect-[9/16] bg-black rounded-card border border-rule overflow-hidden">
-                            <video
-                                ref={videoRef}
-                                src={previewUrl}
-                                controls
-                                playsInline
-                                className="w-full h-full object-contain"
-                                onTimeUpdate={onClipTimeUpdate}
-                                onSeeked={onClipSeeked}
-                                onPlay={onClipPlay}
-                                onPause={stopPlayLoop}
-                            />
+                        <div className="relative h-full max-h-full aspect-[9/16] bg-black rounded-card border border-rule overflow-hidden">
+                            {captionEngine === 'subtle' ? (
+                                <SubtleLivePreview
+                                    ref={videoRef}
+                                    videoUrl={previewUrl}
+                                    words={subtlePreviewWords}
+                                    durationSec={totalOf(segments)}
+                                    styleName={subtleStyle}
+                                    accent={captionAccentColor}
+                                    y={captionY}
+                                    scale={captionScale}
+                                    caseMode={captionCase === 'mixed' ? 'sentence' : captionCase}
+                                    shadow={captionShadow}
+                                    highlights={captionHighlights}
+                                    muted={false}
+                                    onTimeUpdate={onClipTimeUpdate}
+                                    onSeeked={onClipSeeked}
+                                    onPlay={onClipPlay}
+                                    onPause={stopPlayLoop}
+                                />
+                            ) : (
+                                <video ref={videoRef} src={previewUrl} controls playsInline className="w-full h-full object-contain" onTimeUpdate={onClipTimeUpdate} onSeeked={onClipSeeked} onPlay={onClipPlay} onPause={stopPlayLoop} />
+                            )}
                         </div>
                     </div>
 
@@ -1508,6 +1586,56 @@ export default function ClipEditor({ jobId, clipIndex, clipTitle, onClose, onRer
                         </div>
 
                         {/* toggles */}
+                        <div className="rounded-input border border-[color:var(--color-accent)]/40 bg-paper2 p-3 space-y-3">
+                            <div className="flex items-center justify-between">
+                                <p className="eyebrow">Subtle captions</p>
+                                <span className="readout text-brass">FULL EDITOR</span>
+                            </div>
+                            <p className="text-[11px] text-muted leading-relaxed">
+                                Live preview controls — changes appear immediately in the program monitor and are saved into the next render.
+                            </p>
+                            <div className="grid grid-cols-2 gap-1.5">
+                                <button type="button" onClick={() => { setCaptionEngine('subtle'); setCaptionDirty(true); }} className={`py-1.5 rounded-input border text-xs ${captionEngine === 'subtle' ? 'border-[color:var(--color-accent)] text-ink' : 'border-rule2 text-muted'}`}>Subtle full</button>
+                                <button type="button" onClick={() => { setCaptionEngine('ass'); setCaptionDirty(true); }} className={`py-1.5 rounded-input border text-xs ${captionEngine === 'ass' ? 'border-[color:var(--color-accent)] text-ink' : 'border-rule2 text-muted'}`}>Standard</button>
+                            </div>
+                            {captionEngine === 'subtle' && (
+                                <select aria-label="caption style" value={subtleStyle} onChange={(e) => { setSubtleStyle(e.target.value); setCaptionDirty(true); }} className="input-field w-full">
+                                    {['glide','glass','whisper','terminal','keyword','cover','outline','poster','rise','numeral','magazine','flip','cinema','split','accent','chip','title','hype','block','impact','bottom','stack','serif','shine','karaoke','sticker','ticket','highlighter','haiku','duo','editorial','newsroom','cards','punch','quiet','downbeat','billboard','chalkline','singalong'].map((name) => <option key={name} value={name}>{name}</option>)}
+                                </select>
+                            )}
+                            {captionEngine === 'subtle' && (
+                                <>
+                                    <div className="flex items-center justify-between"><span className="text-xs text-ink2">accent</span><div className="flex items-center gap-1.5">{['#FFE500','#FFFFFF','#FF4D7D','#7CFF6B','#86E4F0','#B49BFF','#FFB020'].map((c) => <button key={c} type="button" aria-label={`Accent ${c}`} onClick={() => { setCaptionAccentColor(c); setCaptionAccent(c); setCaptionDirty(true); }} className={`w-5 h-5 rounded-full border-2 ${captionAccentColor.toUpperCase() === c ? 'border-white' : 'border-transparent'}`} style={{ background: c }} />)}<input aria-label="Pick accent color" type="color" value={captionAccentColor} onChange={(e) => { setCaptionAccentColor(e.target.value); setCaptionAccent(e.target.value); setCaptionDirty(true); }} className="w-6 h-6 rounded-full bg-transparent" /></div></div>
+                                    <div className="flex items-center justify-between"><span className="text-xs text-ink2">size</span><div className="flex items-center gap-3"><button type="button" aria-label="Smaller" onClick={() => { setCaptionScale((v) => Math.max(60, v - 10)); setCaptionDirty(true); }} className="btn-quiet px-2 py-1">−</button><span className="text-xs w-10 text-center">{captionScale}%</span><button type="button" aria-label="Bigger" onClick={() => { setCaptionScale((v) => Math.min(180, v + 10)); setCaptionDirty(true); }} className="btn-quiet px-2 py-1">+</button></div></div>
+                                    <div><span className="text-xs text-ink2">case</span><div className="grid grid-cols-3 gap-1 mt-1"><button type="button" onClick={() => { setCaptionCase('upper'); setCaptionDirty(true); }} className={`btn-quiet text-xs ${captionCase === 'upper' ? 'ring-1 ring-[color:var(--color-accent)]' : ''}`}>UPPER</button><button type="button" onClick={() => { setCaptionCase('mixed'); setCaptionDirty(true); }} className={`btn-quiet text-xs ${captionCase === 'mixed' ? 'ring-1 ring-[color:var(--color-accent)]' : ''}`}>Aa</button><button type="button" onClick={() => { setCaptionCase('lower'); setCaptionDirty(true); }} className={`btn-quiet text-xs ${captionCase === 'lower' ? 'ring-1 ring-[color:var(--color-accent)]' : ''}`}>lower</button></div></div>
+                                    <label className="block text-xs text-ink2">position {captionY}%<input aria-label="Position" type="range" min="0" max="100" value={captionY} onChange={(e) => { setCaptionY(e.target.value); setCaptionDirty(true); }} className="w-full accent-[var(--color-accent)]" /></label>
+                                    <div className="grid grid-cols-2 gap-2"><label className="flex items-center justify-between text-xs text-ink2">shadow <input type="checkbox" checked={captionShadow} onChange={(e) => { setCaptionShadow(e.target.checked); setCaptionDirty(true); }} /></label><label className="flex items-center justify-between text-xs text-ink2">highlights <input type="checkbox" checked={captionHighlights} onChange={(e) => { setCaptionHighlights(e.target.checked); setCaptionDirty(true); }} /></label></div>
+                                    <div className="flex gap-2"><button type="button" onClick={() => setShowCaptionWords((v) => !v)} className="btn-quiet text-xs flex-1">{showCaptionWords ? 'hide words' : 'edit words'}</button><button type="button" onClick={resetCaptionTweak} className="btn-quiet text-xs">reset</button></div>
+                                    {showCaptionWords && <p className="text-[11px] text-muted leading-relaxed">Click a word in the transcript below to seek and edit the caption timing. The live monitor follows the selected word.</p>}
+                                </>
+                            )}
+                            {captionEngine === 'subtle' && subtleStyle === 'rise' && (
+                                <>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs text-ink2">accent</span>
+                                        <input type="color" value={captionAccent} onChange={(e) => { setCaptionAccent(e.target.value); setCaptionDirty(true); }} className="w-10 h-7 rounded cursor-pointer bg-transparent" />
+                                    </div>
+                                    <label className="block text-xs text-ink2">position {captionY}%
+                                        <input type="range" min="0" max="100" value={captionY} onChange={(e) => { setCaptionY(e.target.value); setCaptionDirty(true); }} className="w-full accent-[var(--color-accent)]" />
+                                    </label>
+                                    <select value={captionBehind} onChange={(e) => { setCaptionBehind(e.target.value); setCaptionDirty(true); }} className="input-field w-full">
+                                        <option value="auto">behind speaker: auto</option><option value="on">behind speaker: on</option><option value="off">behind speaker: off</option>
+                                    </select>
+                                </>
+                            )}
+                            <div className="grid grid-cols-2 gap-1.5">
+                                <select value={captionPosition} onChange={(e) => { setCaptionPosition(e.target.value); setCaptionDirty(true); }} className="input-field">
+                                    <option value="top">top</option><option value="middle">middle</option><option value="bottom">bottom</option>
+                                </select>
+                                <button type="button" onClick={() => { setCaptionUppercase((v) => !v); setCaptionDirty(true); }} className="btn-quiet text-xs">{captionUppercase ? 'UPPERCASE' : 'lowercase'}</button>
+                            </div>
+                        </div>
+
                         <div className="space-y-2.5">
                             <label className="flex items-center justify-between cursor-pointer">
                                 <span className="text-xs lowercase text-ink2">snap cuts to words</span>

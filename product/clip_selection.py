@@ -130,6 +130,29 @@ def score_batches(windows, batch_size):
     return out
 
 
+def compact_score_text(text, max_chars=360):
+    """Sample a window's opening, middle and payoff for local ranking."""
+    words = str(text or "").split()
+    if len(" ".join(words)) <= max_chars:
+        return " ".join(words)
+    budget = max(24, max_chars // 3)
+    pieces = []
+    for center in (0, len(words) // 2, len(words)):
+        if center == 0:
+            candidate = words
+        elif center == len(words):
+            candidate = list(reversed(words))
+        else:
+            candidate = words[center:]
+        chosen = []
+        for word in candidate:
+            if len(" ".join(chosen + [word])) > budget:
+                break
+            chosen.append(word)
+        pieces.append(" ".join(reversed(chosen)) if center == len(words) else " ".join(chosen))
+    return " … ".join(pieces)
+
+
 def trim_to_best(shorts, max_clips):
     """Cut an over-long detail-pass result down to ``max_clips`` BY SCORE.
 

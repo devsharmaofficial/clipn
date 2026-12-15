@@ -120,6 +120,28 @@ def test_server_errors_surface_with_status_and_url(local, monkeypatch):
     assert "503" in str(exc.value) and "loading model" in str(exc.value)
 
 
+def test_context_rejection_is_classified_for_batch_recovery(local, monkeypatch):
+    _serve(lambda r: httpx.Response(400, json={"error": {"message":
+        "the prompt is longer than the context length currently available to the model"}}), monkeypatch)
+    with pytest.raises(RuntimeError, match="LLM_CONTEXT_OVERFLOW"):
+        llm_backend.generate_json("large prompt", gemini_worker.ScoreResponse)
+
+
+def test_local_context_defaults_fit_ollama_default(local, monkeypatch):
+    monkeypatch.delenv("LLM_CONTEXT_LENGTH", raising=False)
+    monkeypatch.delenv("LLM_MAX_TOKENS", raising=False)
+    seen = {}
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        return _completion({"windows": []})
+
+    _serve(handler, monkeypatch)
+    llm_backend.generate_json("prompt", gemini_worker.ScoreResponse)
+    assert seen["options"]["num_ctx"] == 4096
+    assert seen["options"]["num_predict"] == 768
+
+
 # --- main.py routing (needs the heavy deps; skipped on minimal CI) ------------
 
 def test_stage_routes_to_local_backend_and_retries_transient(local, monkeypatch):
@@ -143,7 +165,7 @@ def test_stage_routes_to_local_backend_and_retries_transient(local, monkeypatch)
 def test_score_batch_shrinks_for_local_models(local, monkeypatch):
     main = pytest.importorskip("main")
     monkeypatch.delenv("LLM_SCORE_BATCH", raising=False)
-    assert main.score_batch_size() == 3
+    assert main.score_batch_size() == 6
     monkeypatch.setenv("LLM_SCORE_BATCH", "5")
     assert main.score_batch_size() == 5
     monkeypatch.delenv("LLM_BASE_URL")
