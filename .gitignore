@@ -54,3 +54,5 @@ ENV/
 # This upstream demo animation is 62 MB and is not used by either app.
 /openshorts/churchil_queen_vertical.gif
 /openshorts/cloud/
+.vercel
+.pnpm-store/
