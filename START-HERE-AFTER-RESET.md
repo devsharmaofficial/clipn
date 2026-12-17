@@ -1,7 +1,7 @@
-# ClipFoundry: start here after the Mac reset
+# Clipn: start here after the Mac reset
 
 This workspace contains two codebases: the OpenShorts reference under
-`openshorts/`, and the ClipFoundry product under `product/`. The Postiz source
+`openshorts/`, and the Clipn product under `product/`. The Postiz source
 is included at `product/social-publisher/postiz/`. Their source files and
 license notices are part of this repository; runtime data and credentials are
 not.
@@ -24,11 +24,11 @@ not.
    drive.
 
 If the GitHub push is not complete before the reset, copy
-`ClipFoundry-pre-reset.bundle` to an external drive. It contains the committed
+`Clipn.bundle` to an external drive. It contains the committed
 source and history. On the new Mac, restore it with:
 
 ```sh
-git clone /path/to/ClipFoundry-pre-reset.bundle clippingtool
+git clone /path/to/Clipn.bundle clippingtool
 ```
 
 The bundle is an offline fallback and is ignored by Git; do not add it to
@@ -40,7 +40,7 @@ GitHub. Remove it after a confirmed GitHub push to save space.
 2. Clone your private GitHub repository and enter its folder:
 
    ```sh
-   git clone <your-private-repository-url> clippingtool
+   git clone https://github.com/devsharmaofficial/clipn.git clippingtool
    cd clippingtool
    ```
 
@@ -58,11 +58,11 @@ GitHub. Remove it after a confirmed GitHub push to save space.
    docker compose -f compose.product.yml up --build
    ```
 
-5. Open ClipFoundry at <http://localhost:5176/#app> and Postiz at
+5. Open Clipn at <http://localhost:5176/#app> and Postiz at
    <http://localhost:4007>. Create the initial Postiz account, then close
    registration by setting `POSTIZ_DISABLE_REGISTRATION=true` in `.env` and
    restarting the stack.
-6. In ClipFoundry Settings, choose **Gemini API** and enter your Gemini AI
+6. In Clipn Settings, choose **Gemini API** and enter your Gemini AI
    Studio key, or configure Ollama and choose **Local Gemma**. The key you
    previously entered in the browser’s optional Gemini field is not the core
    model setting; set it again in Model Settings. Gemini API usage may incur
@@ -89,7 +89,7 @@ from the checked-in lockfiles as needed.
 
 - Root `.env`: Postiz runtime secrets and optional social OAuth credentials;
   start from `.env.social.example`.
-- Gemini key and selected model: saved locally by ClipFoundry under
+- Gemini key and selected model: saved locally by Clipn under
   `product/output/.product/` after you configure Settings.
 - Postiz database, connected social accounts and schedules: held in local
   Docker volumes. They do not move with a code-only Git clone.

@@ -53,3 +53,9 @@ CLAUDE.local.md
 # Rust build output
 osrender/target/
 .model-cache/
+
+# Shipped demo, hero variants and Postiz React components
+!/dashboard/public/clipping-tool-motion-graphic.mp4
+!/dashboard/public/video/homepage-hero.mp4
+!/dashboard/public/video/homepage-hero-1080p.mp4
+!/social-publisher/postiz/apps/frontend/src/components/videos/

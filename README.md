@@ -1,4 +1,6 @@
-# ClipFoundry local prototype
+# Clipn
+
+[Restore after a reset](START-HERE-AFTER-RESET.md) · [Project context for future sessions](AGENTS.md)
 
 This workspace keeps the OpenShorts MIT project as a reference under
 [`openshorts/`](openshorts/) and a separate, modified product copy under
