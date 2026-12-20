@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import Landing from './CompanyLanding';
+import { directMode } from './browserSource';
+import { BrowserSettings, BrowserLibrary } from './BrowserStudio';
 import { Upload, Sparkles, Youtube, Instagram, Share2, ChevronDown, Check, Activity, LayoutDashboard, Settings, Plus, History, X, Terminal, Shield, LayoutGrid, Image, Globe, RotateCcw, Calendar, AlertTriangle, KeyRound, Bot, Users, Smartphone, ExternalLink, Copy, CheckCircle2, Mail, Loader2, Download, Menu, Lock, Rocket, FolderOpen } from 'lucide-react';
 import KeyInput from './components/KeyInput';
 import MediaInput from './components/MediaInput';
@@ -316,6 +318,16 @@ const readDodoReturnParams = () => {
 };
 
 function App() {
+  // Capture Microsoft implicit-flow tokens before the landing page/router
+  // consumes the hash. ModelSettings can then authenticate API requests.
+  useEffect(() => {
+    const hash = window.location.hash.slice(1);
+    const token = new URLSearchParams(hash).get('id_token');
+    if (token) {
+      sessionStorage.setItem('clipn_admin_token', token);
+      window.history.replaceState(null, '', '/#app?tab=settings');
+    }
+  }, []);
   const [dodoReturn, setDodoReturn] = useState(() => readDodoReturnParams());
   const [dodoStatus, setDodoStatus] = useState(null);
   const [showLanding, setShowLanding] = useState(() => {
@@ -418,11 +430,6 @@ function App() {
   // publishing, the clip-N.mp4 download name, and saved per-clip state).
   // Reordering by score makes users see Clip 2 in Clip 1's position and can
   // make titles, previews, and actions appear mismatched.
-  const rankedClips = useMemo(() => {
-    const clips = results?.clips;
-    if (!Array.isArray(clips)) return [];
-    return clips.map((clip, index) => ({ clip, index }));
-  }, [results]);
   // Bulk subtitles: apply one style to every clip of the job (triggered from
   // within a clip's subtitle modal via "apply to all").
   const [bulkSub, setBulkSub] = useState({ running: false, current: 0, total: 0, errors: 0 });
@@ -445,6 +452,7 @@ function App() {
   const [sourceInfo, setSourceInfo] = useState(null);
   const [activeTab, setActiveTab] = useState(() => (readDodoReturnParams() ? 'billing' : 'dashboard')); // dashboard, billing, settings
   const refreshDodoStatus = useCallback(async () => {
+    if (directMode) return;
     try {
       const res = await fetch(getApiUrl('/api/product/payments/dodo/status'));
       if (res.ok) setDodoStatus(await res.json());
@@ -1101,7 +1109,11 @@ function App() {
 
   // Self-host core model readiness comes from the backend's selected provider;
   // the optional browser key is not enough to configure clip generation.
-  const coreModelReady = productModelReady;
+  // The server-side model setting is the normal source of truth, but the
+  // browser's BYOK Gemini key is also accepted by /api/process (X-Gemini-Key).
+  // Treat it as ready so pasting a valid key clears the "Model not ready" gate
+  // on deployments where Model Settings cannot be saved from the browser.
+  const coreModelReady = productModelReady || (!billingEnabled && !!apiKey);
   const keysMissing = !billingEnabled && !coreModelReady;
   const needsPlan = billingEnabled && !isManaged;   // hosted, signed-out or no active plan/trial
 
@@ -1169,14 +1181,16 @@ function App() {
   // dropped so a reload does not keep forcing the tab.
   const [autopilotConnected, setAutopilotConnected] = useState(null); // connect outcome, see lib/connectReturn.js
   useEffect(() => {
-    const DEEP_LINK_TABS = ['autopilot', 'history', 'settings', 'thumbnails', 'dashboard', 'saasshorts', 'schedule', 'billing'];
+    const DEEP_LINK_TABS = ['autopilot', 'history', 'settings', 'thumbnails', 'dashboard', 'saasshorts', 'schedule', 'billing', 'ai-agent', 'ugc-gallery'];
     const apply = () => {
       const hash = window.location.hash || '';
+      if (directMode && hash === '#app') setActiveTab('dashboard');
       if (!hash.startsWith('#app?')) return;
       const params = new URLSearchParams(hash.slice(5));
       const tab = params.get('tab');
       if (!tab || !DEEP_LINK_TABS.includes(tab)) return;  // e.g. #app?tutorial=1
       setActiveTab(tab);
+      if (directMode) return;
       // The connect outcome rides in the query string, not in the hash
       // (lib/connectReturn.js): a cancel also comes back with connected=1.
       if (tab === 'autopilot' && params.get('connected') === '1') {
@@ -1631,6 +1645,7 @@ function App() {
 
   const goToTab = (id) => {
     if (tutorialLock && id !== 'dashboard') return;
+    if (directMode) window.location.hash = id === 'dashboard' ? '#app' : '#app?tab=' + id;
     setActiveTab(id);
     setNavOpen(false);
   };
@@ -1640,7 +1655,7 @@ function App() {
   const NavFooterLinks = ({ collapsed = false }) => (
     <>
       <a
-        href="https://github.com/clipn/clipn"
+        href="https://github.com/devsharmaofficial/clipn"
         target="_blank"
         rel="noopener noreferrer"
         className="flex items-center gap-2 px-3 py-2 text-xs lowercase text-muted hover:text-ink2 transition-colors"
@@ -1889,14 +1904,14 @@ function App() {
               >
                 <Sparkles size={12} />
                 <span className="hidden sm:inline">
-                  {dodoStatus?.has_active_subscription ? 'Ultra active' : 'Get Ultra · $19/mo'}
+                  {directMode ? 'Ultra unavailable' : dodoStatus?.has_active_subscription ? 'Ultra active' : 'Get Ultra · $19/mo'}
                 </span>
               </button>
             )}
 
             {/* Hidden below sm: the standing banner underneath already says the
                 same thing, and two warnings in a 360px header is just noise. */}
-            {keysMissing && (
+            {keysMissing && !directMode && (
               <button
                 onClick={() => (billingEnabled && !isSignedIn ? setShowLogin(true) : goToTab('settings'))}
                 className="badge-warn hover:brightness-125 transition-all hidden sm:inline-flex"
@@ -1913,7 +1928,8 @@ function App() {
         </header>
 
         {/* Persistent Missing Keys Banner — visible on every screen */}
-        {keysMissing && activeTab !== 'settings' && (
+        {directMode && <div role="status" className="mx-3 sm:mx-6 mt-3 p-3 text-sm text-ink bg-paper2 rounded-card">Online preview · Manual editing is available. Cloud tools are offline. Please don’t enter credentials.</div>}
+        {keysMissing && !directMode && activeTab !== 'settings' && (
           <div className="mx-3 sm:mx-6 mt-3 px-3.5 sm:px-4 py-3 bg-paper2 border border-rule rounded-card flex flex-wrap items-center justify-between gap-2.5 sm:gap-4 shrink-0 animate-fade">
             <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 text-sm text-ink2 min-w-0 flex-1">
               <KeyRound size={16} className="shrink-0 text-warn mt-0.5 sm:mt-0" />
@@ -1983,7 +1999,8 @@ function App() {
         <div className="flex-1 overflow-hidden relative">
 
           {/* View: Settings */}
-          {activeTab === 'settings' && (
+          {directMode && activeTab === 'settings' && <BrowserSettings />}
+          {!directMode && activeTab === 'settings' && (
             <div className="h-full overflow-y-auto p-4 sm:p-8 max-w-2xl mx-auto animate-fade">
               <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-8">
                 <div>
@@ -2326,7 +2343,8 @@ function App() {
           )}
 
           {activeTab === 'schedule' && <ProductSchedule jobId={jobId} clips={results?.clips || []} />}
-          {activeTab === 'billing' && (
+          {directMode && activeTab === 'billing' && <div className="card p-6 m-6">Ultra subscriptions are unavailable. Browser exports are free. <a className="underline" href="#app">Open clip generator</a></div>}
+          {!directMode && activeTab === 'billing' && (
             <DodoBilling
               initialReturn={dodoReturn}
               onClearReturn={clearDodoReturn}
@@ -2349,7 +2367,7 @@ function App() {
                     <button onClick={() => setShowLogin(true)} className="btn-primary">sign in</button>
                   </div>
                 ) : (
-                  <HistoryTab onReopenProject={restoreProject} />
+                  directMode ? <BrowserLibrary /> : <HistoryTab onReopenProject={restoreProject} />
                 )}
               </div>
             </div>
@@ -2390,7 +2408,7 @@ function App() {
                     Make Clips from a Long Video
                   </h1>
                   <p className="text-muted text-[15px] sm:text-lg leading-snug sm:leading-normal max-w-sm sm:max-w-none mx-auto">
-                    Upload a video or paste a link. Clipn finds moments and turns them into short-form clips.
+                    {directMode ? 'Upload a video or paste a direct video link, then select your moments.' : 'Upload a video or paste a link. Clipn finds moments and turns them into short-form clips.'}
                   </p>
                   {draftSavedNotice && <div role="status" className="rounded-input border border-brass/40 bg-brass/5 px-4 py-3 text-sm text-ink2">
                     Draft saved. <button type="button" onClick={() => goToTab('history')} className="text-brass underline underline-offset-2">Open it in Library</button>
