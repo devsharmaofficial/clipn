@@ -77,7 +77,7 @@ export default function KeyInput({ onKeySet, savedKey }) {
                 </button>
             </div>
             <p className="mt-3 text-xs text-muted">
-                For core clip generation, choose Gemini API in Model Settings and save your key there. This optional key stays in this browser and is sent only when other AI tools need Gemini.
+                For a saved server-side setup, choose Gemini API in Model Settings and save your key there. This key stays in this browser and is sent with clip jobs and other AI tools that need Gemini.
                 <br />
                 <a
                     href="https://aistudio.google.com/app/apikey"
