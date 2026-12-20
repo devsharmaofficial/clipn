@@ -74,10 +74,18 @@ def main() -> int:
 
         import contextlib
         import yt_account
+        from yt_clients import fallback_extractor_args
         # One of the configured accounts; a cookies file next to the script
         # (self-host) when the environment has none.
         session = yt_account.Session()
         cookies_path = session.path or _find_cookies_path()
+        # Same explicit client list as the download, including the anonymous
+        # android_vr fallback: relying on yt-dlp's defaults made the probe
+        # return empty for videos the download could still fetch anonymously.
+        extractor_args = fallback_extractor_args(
+            os.environ.get("BGUTIL_BASE_URL", "").strip(),
+            os.environ.get("BGUTIL_SCRIPT_PATH", "").strip(),
+        )
         base_opts = {
             'quiet': True,
             'no_warnings': False,
@@ -88,10 +96,8 @@ def main() -> int:
             # A watch?v=X&list=... link is the one video; without this
             # yt-dlp walks the whole list (see cloud/metering.py).
             'noplaylist': True,
+            'extractor_args': extractor_args,
         }
-        # yt-dlp's default player clients (tv_downgraded/web_safari with
-        # cookies, android_vr/web_safari anonymous) are the ones that still
-        # serve HD without PO tokens — never override them here.
         attempts = []
         # Not while YouTube has the account limited (yt_account): the request
         # would fail and count against it again.

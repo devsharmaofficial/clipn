@@ -19,9 +19,15 @@ provider mints as long as the webpage is NOT skipped (``player_skip:
 webpage`` drops the account's Data Sync ID and the token request fails).
 The old fallback list (``tv_embed``, ``android``) is gone from yt-dlp: the
 first is "unsupported", the second is skipped whenever cookies are present.
+
+``android_vr`` is the anonymous fallback. On a datacenter IP YouTube can
+bot-check the cookie-capable clients (``default``/``mweb``) for a single
+video while the same IP gets full formats from ``android_vr``. yt-dlp skips
+clients that do not support cookies when an account is authenticated, so
+keeping it in the list does not change the cookie path.
 """
 
-HD_CLIENTS = ["default", "mweb"]
+HD_CLIENTS = ["default", "mweb", "android_vr"]
 
 
 class NotASingleVideo(ValueError):

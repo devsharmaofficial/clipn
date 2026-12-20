@@ -10,13 +10,16 @@ step before any per-GB attempt: the fallback clients through a static
 
 ## yt-dlp clients
 
-**The client list is explicit and shared** (`yt_clients.py`: `default,mweb` +
+**The client list is explicit and shared** (`yt_clients.py`: `default,mweb,android_vr` +
 the bgutil PO token provider). With account cookies yt-dlp's own defaults are
 `tv_downgraded` + `web`, and on a share of videos both come back UNPLAYABLE /
 SABR-only, which yt-dlp reports as "Video unavailable" and looks like an IP ban.
 `mweb` needs the PO token and the token needs the webpage: **never put
-`player_skip: webpage` back.** Every attempt asks for the 1080p format spec (the
-old `best[ext=mp4]` spec was itself the 360p progressive file).
+`player_skip: webpage` back.** `android_vr` is the anonymous fallback for
+videos where YouTube bot-checks the cookie-capable clients on a datacenter IP;
+yt-dlp drops it from the list whenever cookies are present. Every attempt asks
+for the 1080p format spec (the old `best[ext=mp4]` spec was itself the 360p
+progressive file).
 
 ## Cookies: first attempt with, second without
 
