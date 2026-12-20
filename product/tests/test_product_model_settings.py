@@ -60,19 +60,26 @@ class ModelSettingsTests(unittest.TestCase):
                 "mode":"byok", "base_url":endpoint}).status_code, 422)
 
     def test_trusted_dashboard_origin_is_allowed(self):
-        response = self.client.get("/api/product/model", headers={
-            "Origin": "https://clipn.vercel.app",
-        })
+        dashboard_origin = "https://dashboard.example"
+        with patch.object(settings, "TRUSTED_ORIGINS", {dashboard_origin}), \
+             patch.object(settings, "BROWSER_HOSTS", {"dashboard.example"}):
+            response = self.client.get("/api/product/model", headers={
+                "Origin": dashboard_origin,
+            })
         self.assertEqual(response.status_code, 200)
 
     def test_trusted_proxy_host_requires_browser_origin_for_writes(self):
-        with patch.object(settings, "PROXY_HOSTS", {"20.198.87.137"}):
-            client = TestClient(self.app, base_url="http://20.198.87.137:8000")
+        dashboard_origin = "https://dashboard.example"
+        proxy_host = "proxy.example"
+        with patch.object(settings, "TRUSTED_ORIGINS", {dashboard_origin}), \
+             patch.object(settings, "BROWSER_HOSTS", {"dashboard.example"}), \
+             patch.object(settings, "PROXY_HOSTS", {proxy_host}):
+            client = TestClient(self.app, base_url=f"http://{proxy_host}:8000")
             self.assertEqual(client.get("/api/product/model").status_code, 200)
             self.assertEqual(client.post("/api/product/model/check").status_code, 200)
             self.assertEqual(client.put("/api/product/model", json={}).status_code, 403)
             self.assertEqual(client.put("/api/product/model", json={}, headers={
-                "Origin": "https://clipn.vercel.app",
+                "Origin": dashboard_origin,
             }).status_code, 200)
             client.close()
 
