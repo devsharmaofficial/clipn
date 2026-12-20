@@ -12,22 +12,64 @@ from pathlib import Path
 import socket
 import tempfile
 import threading
+import time
 from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
+import jwt
 
 router = APIRouter(prefix="/api/product/model", tags=["Model settings"])
 _lock = threading.RLock()
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
-BROWSER_HOSTS = {"localhost", "127.0.0.1", "::1"}
+LOCAL_BROWSER_HOSTS = {"localhost", "127.0.0.1", "::1"}
+BROWSER_HOSTS = set(LOCAL_BROWSER_HOSTS)
+# The local product may also be fronted by a trusted public origin (the Vercel
+# dashboard rewrites /api/* to the single-user backend). Keep the browser-host
+# check aligned with that origin instead of hard-coding loopback only.
 TRUSTED_ORIGINS = {
     origin.strip().rstrip("/") for origin in os.environ.get(
         "PRODUCT_TRUSTED_ORIGINS",
-        "http://localhost:5176,http://127.0.0.1:5176,http://localhost:8001,http://127.0.0.1:8001",
+        "http://localhost:5176,http://127.0.0.1:5176,http://localhost:8001,http://127.0.0.1:8001,"
+        "https://clipn.vercel.app",
     ).split(",") if origin.strip()
 }
+for _origin in TRUSTED_ORIGINS:
+    try:
+        _host = urlsplit(_origin).hostname
+    except ValueError:
+        _host = None
+    if _host:
+        BROWSER_HOSTS.add(_host)
+# Vercel rewrites to the backend's public IP, so FastAPI sees that host even
+# though the browser only ever talks to the trusted dashboard origin. Keep
+# proxy hosts separate: an unauthenticated direct caller cannot use the public
+# IP as a substitute for a trusted browser origin.
+PROXY_HOSTS = {
+    host.strip() for host in os.environ.get("PRODUCT_TRUSTED_HOSTS", "").split(",")
+    if host.strip()
+}
+AZURE_CLIENT_ID = os.environ.get("CLIPN_AZURE_CLIENT_ID", "4b9a8ea2-cc74-4493-bc25-11060e5bc4b5")
+AZURE_TENANT_ID = os.environ.get("CLIPN_AZURE_TENANT_ID", "8549f92e-689f-4e8d-8599-c1a64ef69f78")
+AZURE_ADMIN_OBJECT_ID = os.environ.get("CLIPN_AZURE_ADMIN_OBJECT_ID", "cb703ce3-37fa-4822-811a-8b161b6e32c4")
+_jwks_client = None
+_jwks_at = 0.0
+
+def _is_admin_token(request: Request) -> bool:
+    global _jwks_client, _jwks_at
+    value = request.headers.get("authorization", "")
+    if not value.lower().startswith("bearer "):
+        return False
+    try:
+        if _jwks_client is None or time.time() - _jwks_at > 3600:
+            _jwks_client = jwt.PyJWKClient(f"https://login.microsoftonline.com/{AZURE_TENANT_ID}/discovery/v2.0/keys")
+            _jwks_at = time.time()
+        signing_key = _jwks_client.get_signing_key_from_jwt(value[7:]).key
+        claims = jwt.decode(value[7:], signing_key, algorithms=["RS256"], audience=AZURE_CLIENT_ID, issuer=f"https://login.microsoftonline.com/{AZURE_TENANT_ID}/v2.0")
+        return claims.get("oid") == AZURE_ADMIN_OBJECT_ID
+    except Exception:
+        return False
 
 
 class Preferences(BaseModel):
@@ -128,11 +170,12 @@ def ready_status(prefs: Preferences | None = None) -> dict:
 
 
 def require_local_request(request: Request) -> None:
+    if _is_admin_token(request):
+        return
     # Host validation also rejects DNS rebinding. Missing Origin is permitted
     # for local CLI clients; browser cross-site writes are rejected.
-    if request.url.hostname not in BROWSER_HOSTS:
-        raise HTTPException(403, "Model settings are available only through localhost.")
     origin = request.headers.get("origin")
+    trusted_origin = False
     if origin:
         try:
             parsed = urlsplit(origin)
@@ -141,8 +184,24 @@ def require_local_request(request: Request) -> None:
             raise HTTPException(403, "Cross-site settings changes are not allowed.")
         if parsed.scheme not in {"http", "https"} or parsed.hostname not in BROWSER_HOSTS or normalized_origin not in TRUSTED_ORIGINS:
             raise HTTPException(403, "Cross-site settings changes are not allowed.")
+        trusted_origin = True
     if request.headers.get("sec-fetch-site") == "cross-site":
         raise HTTPException(403, "Cross-site settings changes are not allowed.")
+    if request.url.hostname in LOCAL_BROWSER_HOSTS:
+        return
+    if request.url.hostname in BROWSER_HOSTS:
+        # A trusted dashboard host can read redacted settings and check status
+        # without an Origin header, but writes still need that header.
+        if request.method in {"GET", "HEAD", "OPTIONS"} or trusted_origin:
+            return
+    if request.url.hostname in PROXY_HOSTS:
+        if request.method in {"GET", "HEAD", "OPTIONS"} or trusted_origin:
+            return
+        # The model-readiness check is a read-only POST and Vercel may not send
+        # an Origin for same-origin fetches.
+        if request.method == "POST" and request.url.path == "/api/product/model/check":
+            return
+    raise HTTPException(403, "Model settings are unavailable for this host.")
 
 
 @router.get("")
