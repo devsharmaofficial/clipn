@@ -25,14 +25,13 @@ _lock = threading.RLock()
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
 LOCAL_BROWSER_HOSTS = {"localhost", "127.0.0.1", "::1"}
 BROWSER_HOSTS = set(LOCAL_BROWSER_HOSTS)
-# The local product may also be fronted by a trusted public origin (the Vercel
-# dashboard rewrites /api/* to the single-user backend). Keep the browser-host
-# check aligned with that origin instead of hard-coding loopback only.
+# The local product may also be fronted by a trusted public origin supplied
+# through PRODUCT_TRUSTED_ORIGINS. Keep the browser-host check aligned with
+# those origins instead of hard-coding loopback only.
 TRUSTED_ORIGINS = {
     origin.strip().rstrip("/") for origin in os.environ.get(
         "PRODUCT_TRUSTED_ORIGINS",
-        "http://localhost:5176,http://127.0.0.1:5176,http://localhost:8001,http://127.0.0.1:8001,"
-        "https://clipn.vercel.app",
+        "http://localhost:5176,http://127.0.0.1:5176,http://localhost:8001,http://127.0.0.1:8001",
     ).split(",") if origin.strip()
 }
 for _origin in TRUSTED_ORIGINS:
