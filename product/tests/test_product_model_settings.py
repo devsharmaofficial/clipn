@@ -20,6 +20,7 @@ class ModelSettingsTests(unittest.TestCase):
         self.env.start()
         app = FastAPI()
         app.include_router(settings.router)
+        self.app = app
         self.client = TestClient(app, base_url="http://localhost:8000")
 
     def tearDown(self):
@@ -57,6 +58,23 @@ class ModelSettingsTests(unittest.TestCase):
         for endpoint in ["http://provider.example/v1", "https://127.0.0.1/v1", "https://user:password@provider.example/v1"]:
             self.assertEqual(self.client.put("/api/product/model", json={
                 "mode":"byok", "base_url":endpoint}).status_code, 422)
+
+    def test_trusted_dashboard_origin_is_allowed(self):
+        response = self.client.get("/api/product/model", headers={
+            "Origin": "https://clipn.vercel.app",
+        })
+        self.assertEqual(response.status_code, 200)
+
+    def test_trusted_proxy_host_requires_browser_origin_for_writes(self):
+        with patch.object(settings, "PROXY_HOSTS", {"20.198.87.137"}):
+            client = TestClient(self.app, base_url="http://20.198.87.137:8000")
+            self.assertEqual(client.get("/api/product/model").status_code, 200)
+            self.assertEqual(client.post("/api/product/model/check").status_code, 200)
+            self.assertEqual(client.put("/api/product/model", json={}).status_code, 403)
+            self.assertEqual(client.put("/api/product/model", json={}, headers={
+                "Origin": "https://clipn.vercel.app",
+            }).status_code, 200)
+            client.close()
 
     def test_check_lists_models_without_generation(self):
         requests = []
